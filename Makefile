@@ -23,6 +23,8 @@ install: $(LIB)
 	mkdir -p "$(DATA)/applications"
 	sed 's|@DIR@|$(CURDIR)|' djyx/assets/djyx.desktop.in > "$(DATA)/applications/djyx.desktop"
 	-kbuildsycoca6 2>/dev/null
+# A running Plasma remembers icons it failed to find; this asks it to look again.
+	-dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0
 
 uninstall:
 	rm -f "$(DATA)/icons/hicolor/scalable/apps/djyx.svg" "$(DATA)/applications/djyx.desktop"
