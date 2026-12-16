@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np  # noqa: E402
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
+from djyx import hints  # noqa: E402
 from djyx.core import SLOTS  # noqa: E402
 from djyx.rig import CONFIG, Rig  # noqa: E402
 from djyx.window import Window  # noqa: E402
@@ -117,6 +118,39 @@ QTest.mouseMove(g, p + QPoint(40, -50))
 QTest.mouseRelease(g, Qt.MouseButton.LeftButton, pos=p + QPoint(40, -50))
 check("dragging an EQ node", rig.get("eq5.freq") > 1300 and rig.get("eq5.gain") > 3 and g.sel == 5,
       f"{rig.get('eq5.freq'):.0f} Hz {rig.get('eq5.gain'):+.1f} dB")
+
+missing = []
+for q in rig.e.params:
+    try:
+        hints.entry(q.name)
+    except KeyError:
+        missing.append(q.name)
+check("every parameter has an explanation", not missing, " ".join(missing))
+silent = set()
+for page in (0, 1):
+    win.pages.setCurrentIndex(page)
+    app.processEvents()
+    for w in win.findChildren(QWidget):
+        own = type(w).__module__.startswith("djyx") and not isinstance(w, hints.Balloon)
+        if own and w.isVisible() and w is not win and not win.describe(w.mapTo(win, w.rect().center())):
+            silent.add(type(w).__name__)
+check("every visible control explains itself", not silent, " ".join(silent))
+b, at = win.balloon, win.eq.mapTo(win, win.eq._node(2).toPoint())
+b.rest(at, 100)
+b.rest(at, 102.9)
+early = b.isVisible()
+b.rest(at, 103.1)
+late = b.isVisible()
+b.rest(at + QPoint(30, 0), 103.2)
+check("balloon waits 3 s and leaves on movement", not early and late and not b.isVisible())
+inside = True
+for x in range(5, win.width(), 120):
+    for y in range(5, win.height(), 60):
+        if found := win.describe(QPoint(x, y)):
+            b.popup(QPoint(x, y), *found)
+            inside &= win.rect().contains(b.geometry()) and not b.geometry().contains(QPoint(x, y))
+b.hide()
+check("balloon stays inside and off the pointer", inside)
 
 QTest.keyPress(win, K.Key_S)
 win.close()

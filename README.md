@@ -45,7 +45,7 @@ Press **CAPTURE SPOTIFY** to bring the music into the panel. When you close it, 
 
 ## Control
 
-`?` lists every shortcut and `:` opens the console.
+`?` lists every shortcut and `:` opens the console. Rest the pointer on any control for 3 seconds to see what it does.
 
 ```
 filt.pos -0.4

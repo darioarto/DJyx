@@ -5,13 +5,27 @@ from PySide6.QtGui import QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QStackedWidget, QVBoxLayout, QWidget
 
 from . import theme as T
-from .core import RATE, SRC
+from . import hints
+from .core import RATE, SLOTS, SRC
 from .rig import CONFIG, PUNCH, SCENES
 from .router import Player, Router
 from .scopes import EqGraph, Gonio, Levels, LoudnessLog, Wave
-from .widgets import Button, ChainStrip, Knob, Logo, Panel, Pick, Steps, Toggle, text
+from .widgets import Button, ChainStrip, Control, Knob, Logo, Panel, Pick, Steps, Toggle, text
 
 K = Qt.Key
+HINTS = {
+    Wave: ("Waveform", "The last seconds of the input. Orange is bass, blue is mids, white is highs. Lines mark the beats and numbers the bars."),
+    EqGraph: ("EQ display", "Drag a point to set frequency and gain, use the wheel for Q and double-click to switch a band. "
+              "The filled area is the input and the line is the output."),
+    Gonio: ("Goniometer", "Stereo image. A vertical line is mono and a wide cloud is stereo. CORR below zero means "
+            "the sound will lose body when played in mono."),
+    Levels: ("Levels", "Input on the left, output on the right: solid is average, pale is peak. The yellow bars show how much "
+             "the compressor (C) and the limiter (L) are reducing."),
+    LoudnessLog: ("Loudness", "Perceived loudness in LUFS: M is the last 0.4 s, S the last 3 s, I the whole song. TP is the highest true peak, in dB."),
+    Logo: ("DJyx", "Press ? for every shortcut and : for the console."),
+}
+
+
 HOLD = {K.Key_Q: "iso.klow", K.Key_W: "iso.kmid", K.Key_E: "iso.khigh", K.Key_A: "deck.roll", K.Key_S: "deck.rev",
         K.Key_D: "deck.brake", K.Key_F: "echo.on", K.Key_V: "mst.dry"}
 LATCH = {K.Key_G: "echo.freeze", K.Key_H: "verb.freeze", K.Key_R: "verb.on", K.Key_J: "gate.on", K.Key_K: "mod.on",
@@ -24,7 +38,7 @@ HELP = (
     ("CLOCK", (("T", "tap, 4 or more"), ("Enter", "set beat 1 of the bar"), ("← →", "phase ∓5 ms"), ("Z X", "deck division ÷ ×"))),
     ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Esc", "panic"))),
     ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"),
-               ("double-click", "default value"), ("right-click", "modulation and exact value"))),
+               ("double-click", "default value"), ("right-click", "modulation and exact value"), ("rest 3 s", "explain the control"))),
     ("CONSOLE", ((":", "open"), ("Tab", "complete"), ("↑ ↓", "history"))),
     ("VALUES", (("filt.pos -0.4", "set"), ("eq3.gain += 3", "relative"), ("echo.div 1/8D", "by name"), ("comp.thr ?", "query"))),
     ("COMMANDS", (("map lfo1 filt.pos 0.35", "add a route"), ("unmap filt.pos", "or unmap all"), ("chain deck filt echo", "reorder"),
@@ -43,6 +57,8 @@ def help_html():
 
 
 class BeatLamps(QWidget):
+    HINT = ("Beat", "Position within four bars. Press ONE or Enter on the first beat to line it up.")
+
     def __init__(self, rig):
         super().__init__()
         self.rig, self.cur = rig, -1
@@ -63,6 +79,8 @@ class BeatLamps(QWidget):
 
 class Lfo(QWidget):
     """Recent history of one modulation source."""
+
+    HINT = ("Modulation signal", "Recent movement of this source. It does nothing until a matrix route uses it.")
 
     def __init__(self, rig, i):
         super().__init__()
@@ -86,6 +104,8 @@ class Lfo(QWidget):
 
 class Route(QWidget):
     """One row of the modulation matrix."""
+
+    HINT = ("Matrix route", "Click the left side to choose the source and the name to choose the destination. Drag the bar for the amount. Right-click clears it.")
 
     def __init__(self, rig, i):
         super().__init__()
@@ -169,6 +189,8 @@ class Route(QWidget):
 
 
 class SceneKey(QWidget):
+    HINT = ("Scene", "Click to recall this snapshot of the whole panel. Shift+click or right-click stores the current one. Volume and limiter are not included.")
+
     def __init__(self, rig, i):
         super().__init__()
         self.rig, self.i = rig, i
@@ -196,6 +218,8 @@ class SceneKey(QWidget):
 
 
 class Console(QLineEdit):
+    HINT = ("Console", "Type commands here for exact control. Tab completes names; type help for examples.")
+
     def __init__(self, rig):
         super().__init__()
         self.rig, self.past, self.at = rig, [], 0
@@ -281,6 +305,7 @@ class Window(QWidget):
             self.router.state.connect(self._routed)
             self.router.sinks.connect(lambda s: setattr(self, "outs", s))
             self.player.track.connect(self._track)
+        self.balloon = hints.Balloon(self, self.describe)
         self.ticking = [w for w in self.findChildren(QWidget) if hasattr(w, "tick") and callable(w.tick)]
         self.timer = QTimer(self, interval=25)
         self.timer.timeout.connect(self.tick)
@@ -297,8 +322,10 @@ class Window(QWidget):
         self.title = text("no Spotify signal", 14)
         self.title.setMinimumWidth(200)
         h.addWidget(self.title, 1)
-        for s, c in (("|<", "previous"), ("> ||", "play-pause"), (">|", "next")):
+        self.title.hint = "Track", "Song playing in Spotify."
+        for s, c, t in (("|<", "previous", "Previous song"), ("> ||", "play-pause", "Play or pause"), (">|", "next", "Next song")):
             b = Button(s, 40)
+            b.hint = t, "Controls Spotify directly." + (" Key: Space." if c == "play-pause" else "")
             b.clicked.connect(lambda c=c: self.player and self.player.send(c))
             h.addWidget(b)
         h.addSpacing(14)
@@ -308,9 +335,16 @@ class Window(QWidget):
         self.bpm.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         h.addWidget(self.bpm)
         self.auto = Button("AUTO", 48)
-        for b, f in ((self.auto, lambda: rig.run("auto")), (Button("÷2", 32), lambda: rig.set_bpm(rig.e.bpm / 2)),
+        self.bpm.hint = "Tempo", "Beats per minute. Synced effects follow this value."
+        about = (("Automatic tempo", "Follows the tempo and beat of the song. When off, the current tempo stays locked."),
+                 ("Half tempo", "Use it when the detector reads twice the real tempo. Locks the tempo."),
+                 ("Double tempo", "Use it when the detector reads half the real tempo. Locks the tempo."),
+                 ("Tap tempo", "Press it on the beat, four times or more, to set the tempo by hand. Key: T."),
+                 ("Beat one", "Press it on the first beat of a bar to line up the grid. Key: Enter."))
+        for (b, f), b_hint in zip(((self.auto, lambda: rig.run("auto")), (Button("÷2", 32), lambda: rig.set_bpm(rig.e.bpm / 2)),
                      (Button("×2", 32), lambda: rig.set_bpm(rig.e.bpm * 2)), (Button("TAP"), lambda: rig.tap(time.monotonic())),
-                     (Button("ONE"), rig.downbeat)):
+                     (Button("ONE"), rig.downbeat)), about):
+            b.hint = b_hint
             b.clicked.connect(f)
             h.addWidget(b)
         h.addSpacing(14)
@@ -321,6 +355,9 @@ class Window(QWidget):
         self.out.clicked.connect(self._outputs)
         self.route = Button("CAPTURE SPOTIFY", 168)
         self.route.clicked.connect(self._toggle_route)
+        self.stat.hint = "Engine", "DSP is the share of available time the audio engine uses. LAT is the delay the panel adds."
+        self.out.hint = "Output", "Chooses the speakers or headphones that play the result."
+        self.route.hint = "Capture Spotify", "Sends Spotify's sound through the panel. Other apps are not affected. Press again to release it."
         h.addWidget(self.out)
         h.addWidget(self.route)
         return h
@@ -364,6 +401,7 @@ class Window(QWidget):
         h.setSpacing(5)
         self.bandname = text("", 22, T.HOT, True)
         self.bandname.setFixedWidth(26)
+        self.bandname.hint = "Selected band", "The controls on this row edit this band. Click a point in the graph to choose another."
         h.addWidget(self.bandname)
         self.band = {"on": Toggle(rig, "eq4.on", "ON", width=40), "type": Pick(rig, "eq4.type", "TYPE"), "ch": Pick(rig, "eq4.ch", "CHANNEL")}
         for k, n in (("freq", "FREQ"), ("gain", "GAIN"), ("q", "Q"), ("thr", "DYN THR"), ("range", "DYN RNG")):
@@ -471,6 +509,9 @@ class Window(QWidget):
         self.page.clicked.connect(self._flip)
         b = Button("PANIC", 62, T.KILL)
         b.clicked.connect(self.rig.panic)
+        self.morph.hint = "Morph", "Beats a scene takes to blend in when recalled. At 0 the change is immediate."
+        self.page.hint = "Page", "Switches between the effects and the modulation matrix. Key: Tab."
+        b.hint = "Panic", "Releases every held effect, centres the filter and clears echo and reverb tails. Key: Esc."
         for w in (self.morph, self.page, b):
             w.setFixedHeight(30)
             h.addWidget(w)
@@ -554,6 +595,7 @@ class Window(QWidget):
         for w in self.ticking:
             if w.isVisible():
                 w.tick()
+        self.balloon.poll()
         self.n += 1
         if self.n % 40 == 0:
             rig.track_tempo()
@@ -575,6 +617,33 @@ class Window(QWidget):
         if e.type() == QEvent.Type.WindowDeactivate:
             self._release()
         return super().event(e)
+
+    def describe(self, pos):
+        """Finds what lies under a point: (title, explanation, facts) or None."""
+        w = self.childAt(pos)
+        while w and w is not self:
+            at = w.mapFrom(self, pos)
+            if isinstance(w, EqGraph) and (i := w._hit(QPointF(at))):
+                return (f"Band {i}", "Drag to move it. Wheel changes Q, Shift+drag sets the dynamic range, double-click switches it "
+                        "and right-click changes its type.", hints.facts(self.rig, f"eq{i}.freq"))
+            if isinstance(w, Control):
+                key = next((k.name.removeprefix("Key_") for k, n in {**HOLD, **LATCH}.items() if n == w.name), "")
+                return w.label, hints.entry(w.name), hints.facts(self.rig, w.name, key)
+            if isinstance(w, Steps):
+                return "Step pattern", "Draw the volume of each of the 16 steps. Right-drag clears them."
+            if isinstance(w, ChainStrip):
+                m = SLOTS[self.rig.e.order[w._at(at.x())]]
+                return m, hints.PARAMS[hints.SLOT[m]], "Click to switch it on or off. Drag to change its place in the signal path."
+            if isinstance(w, Panel):
+                if w.on:
+                    return w.title, hints.entry(w.on), "Click the title to switch it on or off."
+                t = "Wave generator: moves any parameter by itself through the matrix." if w.title.startswith("LFO") else hints.PANELS[w.title]
+                return w.title, t
+            found = getattr(w, "hint", None) or getattr(w, "HINT", None) or HINTS.get(type(w))
+            if found and isinstance(found, tuple):
+                return found
+            w = w.parentWidget()
+        return None
 
     def _release(self):
         for name in self.held.values():
