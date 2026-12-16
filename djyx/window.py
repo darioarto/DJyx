@@ -9,7 +9,7 @@ from .core import RATE, SRC
 from .rig import CONFIG, PUNCH, SCENES
 from .router import Player, Router
 from .scopes import EqGraph, Gonio, Levels, LoudnessLog, Wave
-from .widgets import Button, ChainStrip, Knob, Panel, Pick, Steps, Toggle, text
+from .widgets import Button, ChainStrip, Knob, Logo, Panel, Pick, Steps, Toggle, text
 
 K = Qt.Key
 HOLD = {K.Key_Q: "iso.klow", K.Key_W: "iso.kmid", K.Key_E: "iso.khigh", K.Key_A: "deck.roll", K.Key_S: "deck.rev",
@@ -17,28 +17,29 @@ HOLD = {K.Key_Q: "iso.klow", K.Key_W: "iso.kmid", K.Key_E: "iso.khigh", K.Key_A:
 LATCH = {K.Key_G: "echo.freeze", K.Key_H: "verb.freeze", K.Key_R: "verb.on", K.Key_J: "gate.on", K.Key_K: "mod.on",
          K.Key_L: "crush.on"}
 
-HELP = """HOLD (Shift = latch)                   LATCH
- Q W E   kill low / mid / high          G H    freeze echo / reverb
- A S D   roll / reverse / brake         R J    reverb / gate
- F       echo send                      K L    modulation / crusher
- V       original signal (A/B)
+HELP = (
+    ("HOLD  (Shift = latch)", (("Q W E", "kill low / mid / high"), ("A S D", "roll / reverse / brake"), ("F", "echo send"),
+                              ("V", "original signal (A/B)"))),
+    ("LATCH", (("G H", "freeze echo / reverb"), ("R J", "reverb / gate"), ("K L", "modulation / crusher"))),
+    ("CLOCK", (("T", "tap, 4 or more"), ("Enter", "set beat 1 of the bar"), ("← →", "phase ∓5 ms"), ("Z X", "deck division ÷ ×"))),
+    ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Esc", "panic"))),
+    ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"),
+               ("double-click", "default value"), ("right-click", "modulation and exact value"))),
+    ("CONSOLE", ((":", "open"), ("Tab", "complete"), ("↑ ↓", "history"))),
+    ("VALUES", (("filt.pos -0.4", "set"), ("eq3.gain += 3", "relative"), ("echo.div 1/8D", "by name"), ("comp.thr ?", "query"))),
+    ("COMMANDS", (("map lfo1 filt.pos 0.35", "add a route"), ("unmap filt.pos", "or unmap all"), ("chain deck filt echo", "reorder"),
+                  ("store 2 DROP", "scene 2 8 = recall over 8 beats"), ("save club", "load club, banks"),
+                  ("bpm 128", "nudge -6, auto, morph 4"), ("out", "route, lufs, init, panic"))),
+)
 
-CLOCK                                  SCENES
- T       tap (4 or more)                F1–F8         recall
- Enter   set beat 1 of the bar          Shift+F1–F8   store
- ← →     phase ∓5 ms                    Tab           switch page
- Z X     deck division ÷ ×              Esc           panic
 
-MOUSE
- drag = value · Shift = fine · wheel = steps · double-click = default
- right-click = modulation and exact value · on the EQ: wheel = Q, Shift+drag = dynamic range
+def help_html():
+    cells = []
+    for title, rows in HELP:
+        body = "".join(f'<tr><td style="padding-right:18px">{k}</td><td style="color:{T.DIM.name()}">{v}</td></tr>' for k, v in rows)
+        cells.append(f'<td style="padding:8px 26px 10px 0"><p style="color:{T.HOT.name()};font-weight:600">{title}</p><table>{body}</table></td>')
+    return "<table>" + "".join(f"<tr>{''.join(cells[i:i + 2])}</tr>" for i in range(0, len(cells), 2)) + "</table>"
 
-CONSOLE  ( : )                         Tab completes · ↑ ↓ history
- filt.pos -0.4      eq3.gain += 3      echo.div 1/8D      comp.thr ?
- map lfo1 filt.pos 0.35                unmap filt.pos     unmap all
- chain deck filt echo                  store 2 DROP       scene 2 8
- morph 4            bpm 128            nudge -6           auto
- save club          load club          banks              out · route · lufs · init · panic"""
 
 
 class BeatLamps(QWidget):
@@ -266,7 +267,7 @@ class Window(QWidget):
         root.addWidget(self.pages)
         root.addLayout(self._bottom())
 
-        self.help = text(HELP, 13)
+        self.help = text(help_html(), 13)
         self.help.setParent(self)
         self.help.setStyleSheet(f"background: {T.PANEL.name()}; border: 1px solid {T.HOT.name()}; padding: 22px;")
         self.help.hide()
@@ -290,7 +291,8 @@ class Window(QWidget):
     def _top(self):
         rig, h = self.rig, QHBoxLayout()
         h.setSpacing(6)
-        h.addWidget(text("DJyx", 22, T.HOT, True))
+        h.addWidget(Logo(28))
+        h.addWidget(text("DJyx", 23, T.TEXT, True))
         h.addSpacing(10)
         self.title = text("no Spotify signal", 14)
         self.title.setMinimumWidth(200)

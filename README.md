@@ -1,3 +1,5 @@
+<img src="djyx/assets/djyx.svg" width="96" alt="DJyx logo">
+
 # DJyx
 
 A real-time DJ panel and signal processor for Spotify on Linux. It creates a virtual PipeWire output, runs only Spotify's audio through it and sends the result back to your speakers. It is not built for beginners.
@@ -30,10 +32,12 @@ The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the
 On Arch Linux:
 
 ```
-sudo pacman -S --needed base-devel pipewire pyside6 python-numpy playerctl
+sudo pacman -S --needed base-devel pipewire pyside6 qt6-svg python-numpy playerctl
 make
 make run
 ```
+
+`make install` adds DJyx and its icon to your application menu; `make uninstall` removes them. The launcher points to this folder, so run it again if you move it.
 
 Press **CAPTURE SPOTIFY** to bring the music into the panel. When you close it, Spotify goes back to its normal output.
 
@@ -64,3 +68,7 @@ Sessions and banks are stored in `~/.config/djyx`.
 - `engine/`: C++20 engine. `params.hpp` is the only parameter table; the interface reads it from there.
 - `djyx/`: Python interface built with PySide6.
 - `make test`: measures the engine (response, limiter, LUFS, tempo) and tests the interface without touching the system audio.
+
+## Credits
+
+The interface uses [Geist](https://github.com/vercel/geist-font), under the SIL Open Font License (`djyx/assets/Geist-OFL.txt`).

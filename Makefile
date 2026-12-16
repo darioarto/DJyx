@@ -3,6 +3,7 @@ CXXFLAGS ?= -O3 -march=native
 CXXFLAGS += -std=c++20 -fPIC -fno-math-errno -Wall -Wextra
 PW_FLAGS := $(shell pkg-config --cflags libpipewire-0.3 | sed 's/-I/-isystem /g')
 PW_LIBS  := $(shell pkg-config --libs libpipewire-0.3)
+DATA     := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 LIB      := build/libdjyx.so
 
 $(LIB): engine/capi.cpp $(wildcard engine/*.hpp)
@@ -16,7 +17,17 @@ test: $(LIB)
 	python tests/test_engine.py
 	python tests/test_ui.py
 
+# Adds DJyx to the application menu for the current user.
+install: $(LIB)
+	install -Dm644 djyx/assets/djyx.svg "$(DATA)/icons/hicolor/scalable/apps/djyx.svg"
+	mkdir -p "$(DATA)/applications"
+	sed 's|@DIR@|$(CURDIR)|' djyx/assets/djyx.desktop.in > "$(DATA)/applications/djyx.desktop"
+	-kbuildsycoca6 2>/dev/null
+
+uninstall:
+	rm -f "$(DATA)/icons/hicolor/scalable/apps/djyx.svg" "$(DATA)/applications/djyx.desktop"
+
 clean:
 	rm -rf build
 
-.PHONY: run test clean
+.PHONY: run test install uninstall clean

@@ -1,20 +1,29 @@
+from functools import lru_cache
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 BG, PANEL, WELL, RAISED = (QColor(c) for c in ("#090b0c", "#101315", "#0b0e0f", "#1a1f22"))
 LINE, GRID = QColor("#272d31"), QColor("#1a1f22")
 TEXT, DIM, FAINT = QColor("#cfd2ca"), QColor("#7b847f"), QColor("#454d4b")
 HOT, TRACE, MOD, KILL = QColor("#ff6a2b"), QColor("#86adbf"), QColor("#dcb64c"), QColor("#e5383b")
-_family = None
+ASSETS = Path(__file__).resolve().parent / "assets"
 
 
+@lru_cache(maxsize=None)
+def _family():
+    n = QFontDatabase.addApplicationFont(str(ASSETS / "Geist.ttf"))
+    return (QFontDatabase.applicationFontFamilies(n) or ["sans-serif"])[0]
+
+
+@lru_cache(maxsize=None)
 def font(px=11, bold=False):
-    global _family
-    if _family is None:
-        have = set(QFontDatabase.families())
-        _family = next((f for f in ("Adwaita Mono", "Iosevka", "JetBrains Mono", "DejaVu Sans Mono") if f in have), "monospace")
-    f = QFont(_family)
+    f = QFont(_family())
     f.setPixelSize(px)
-    f.setBold(bold)
+    f.setWeight(QFont.Weight.Bold if bold else QFont.Weight.Medium if px < 14 else QFont.Weight.Normal)
+    f.setFeature(QFont.Tag("tnum"), 1)  # fixed-width digits: values do not jitter
+    if px <= 10:
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.2)
     return f
 
 

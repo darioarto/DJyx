@@ -3,6 +3,7 @@ import math
 
 from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QDrag, QPainter, QPen
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
 
 from . import theme as T
@@ -397,6 +398,17 @@ class Button(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
+
+
+class Logo(QWidget):
+    def __init__(self, height):
+        super().__init__()
+        self.svg = QSvgRenderer(str(T.ASSETS / "mark.svg"))
+        box = self.svg.viewBoxF()
+        self.setFixedSize(round(height * box.width() / box.height()), height)
+
+    def paintEvent(self, _):
+        self.svg.render(painter(self), QRectF(self.rect()))
 
 
 def text(s="", px=11, color=None, bold=False):

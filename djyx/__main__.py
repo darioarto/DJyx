@@ -3,6 +3,7 @@ import signal
 import sys
 
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from . import theme
@@ -18,6 +19,7 @@ def main():
     app = QApplication(sys.argv[:1] + rest)
     app.setApplicationName("DJyx")
     app.setDesktopFileName("djyx")
+    app.setWindowIcon(QIcon(str(theme.ASSETS / "djyx.svg")))
     app.setStyleSheet(theme.STYLE)
     rig = Rig()
     session = CONFIG / "session.json"
