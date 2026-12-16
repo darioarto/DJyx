@@ -1,0 +1,352 @@
+"""Application state: parameters, scenes, morphing, beat clock and the command language."""
+import json
+import os
+import shlex
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from .core import BOOL, INT, RATE, SLOTS, Engine
+from .tempo import Tempo
+
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "djyx"
+PUNCH = ("deck.roll", "deck.rev", "deck.brake")
+# Scenes never touch gain staging, so recalling one cannot change the listening level.
+LOCAL = PUNCH + ("in.gain", "in.inv", "in.swap", "mst.gain", "mst.lim", "mst.ceil", "mst.rel", "mst.dry")
+ROUTES, SCENES = 16, 8
+
+
+class Rig(QObject):
+    changed = Signal(str)
+    chain = Signal()
+    scenes_changed = Signal()
+    message = Signal(str, bool)
+    action = Signal(str, str)
+
+    def __init__(self):
+        super().__init__()
+        self.e = Engine()
+        self.tempo = Tempo()
+        self.auto = True
+        self.anchor, self.base = 0.0, 0.0
+        self.taps = []
+        self.scenes = [None] * SCENES
+        self.scene = -1
+        self.morph = None
+        self.morph_beats = 0
+        self.history = []
+
+    # Parameters
+    def set(self, name, value):
+        self.e.set(name, value)
+        self.changed.emit(name)
+
+    def get(self, name):
+        return self.e.values[name]
+
+    def param(self, name):
+        return self.e.by_name[name]
+
+    def set_norm(self, name, n):
+        self.set(name, self.param(name).denorm(n))
+
+    def nudge(self, name, steps):
+        p = self.param(name)
+        self.set(name, min(max(self.get(name) + steps, p.lo), p.hi))
+
+    def set_order(self, order):
+        self.e.set_order(order)
+        self.chain.emit()
+
+    # Modulation matrix
+    def routes(self, dst=None):
+        out = []
+        for i in range(1, ROUTES + 1):
+            s, d = int(self.get(f"mx{i}.src")), int(self.get(f"mx{i}.dst"))
+            if s and d and (dst is None or self.e.params[d - 1].name == dst):
+                out.append((i, s, self.e.params[d - 1].name, self.get(f"mx{i}.amt")))
+        return out
+
+    def map(self, src, dst, amt):
+        if dst.startswith("mx"):
+            raise ValueError("la matriz no puede modularse a sí misma")
+        used = self.routes()
+        i = next((r[0] for r in used if r[1] == src and r[2] == dst), None)
+        if i is None:
+            busy = {r[0] for r in used}
+            i = next((k for k in range(1, ROUTES + 1) if k not in busy), None)
+        if i is None:
+            raise ValueError("matriz llena: 16 rutas en uso")
+        self.set(f"mx{i}.amt", amt)
+        self.set(f"mx{i}.src", src)
+        self.set(f"mx{i}.dst", self.param(dst).index + 1)
+        return i
+
+    def unmap(self, dst):
+        hits = self.routes(None if dst == "all" else dst)
+        for r in hits:
+            for k in ("src", "dst", "amt"):
+                self.set(f"mx{r[0]}.{k}", 0)
+        return len(hits)
+
+    # Snapshots
+    def snapshot(self, everything=False):
+        v = {k: round(x, 6) for k, x in self.e.values.items() if everything or k not in LOCAL}
+        for i in range(1, ROUTES + 1):
+            d = int(self.get(f"mx{i}.dst"))
+            v[f"mx{i}.dst"] = self.e.params[d - 1].name if d else ""  # by name: survives new parameters
+        return {"values": v, "order": [SLOTS[i] for i in self.e.order]}
+
+    def _resolve(self, snap):
+        out = {}
+        for k, v in snap.get("values", {}).items():
+            if k not in self.e.by_name or k in PUNCH:
+                continue
+            if k.endswith(".dst"):
+                v = self.e.by_name[v].index + 1 if v in self.e.by_name else 0
+            out[k] = float(v)
+        order = [SLOTS.index(s) for s in snap.get("order", []) if s in SLOTS]
+        return out, order if sorted(order) == list(range(len(SLOTS))) else self.e.order
+
+    def apply(self, snap, beats=0):
+        values, order = self._resolve(snap)
+        self.morph = None
+        if list(order) != self.e.order:
+            self.set_order(order)
+        if beats <= 0:
+            for k, v in values.items():
+                self.set(k, v)
+            return
+        glide, late = [], []
+        for k, v in values.items():
+            p = self.param(k)
+            if p.curve == BOOL and not v and self.get(k):
+                late.append((k, v))  # switch off only once the morph is done
+            elif p.curve >= INT:
+                self.set(k, v)
+            elif abs(p.norm(v) - p.norm(self.get(k))) > 1e-4:
+                glide.append((k, p.norm(self.get(k)), p.norm(v)))
+        self.morph = (self.e.beat, beats, glide, late)
+
+    def store(self, i, name=None):
+        old = self.scenes[i]
+        snap = self.snapshot()
+        snap["name"] = name or (old or {}).get("name") or f"SCENE {i + 1}"
+        self.scenes[i] = snap
+        self.scene = i
+        self.scenes_changed.emit()
+
+    def recall(self, i, beats=None):
+        if not self.scenes[i]:
+            self.message.emit(f"escena {i + 1} vacía", True)
+            return
+        self.apply(self.scenes[i], self.morph_beats if beats is None else beats)
+        self.scene = i
+        self.scenes_changed.emit()
+
+    def init(self):
+        self.set_order(list(range(len(SLOTS))))
+        for p in self.e.params:
+            if p.name not in LOCAL:
+                self.set(p.name, p.default)
+
+    def panic(self):
+        self.morph = None
+        for k in PUNCH + ("iso.klow", "iso.kmid", "iso.khigh", "echo.freeze", "verb.freeze", "mst.dry", "filt.pos"):
+            self.set(k, 0)
+        self.e.reset(True)
+
+    # Beat clock
+    def _beat_at(self, frame):
+        return self.base + (frame - self.anchor) * self.e.bpm / 60 / RATE
+
+    def _clock(self, bpm, anchor, base):
+        while base < 64:
+            base += 64  # keeps every position positive without moving the bar
+        self.anchor, self.base = anchor, base
+        self.e.set_clock(bpm, anchor, base)
+
+    def track_tempo(self):
+        got = self.tempo.estimate() if self.auto else None
+        if not got or got[2] < 0.3:
+            return
+        bpm, frame, _ = got
+        self.history = (self.history + [bpm])[-3:]
+        if len(self.history) == 3 and max(self.history) - min(self.history) > 2:
+            return
+        at = self._beat_at(frame)
+        if abs(bpm - self.e.bpm) < 1.5:
+            err = round(at) - at
+            self._clock(self.e.bpm + 0.3 * (bpm - self.e.bpm), frame, at + err * (0.5 if abs(err) < 0.25 else 1))
+        elif len(self.history) >= 2 and abs(self.history[-2] - bpm) < 1:
+            self._clock(bpm, frame, round(at))
+
+    def set_bpm(self, bpm):
+        self.auto = False
+        self._clock(min(max(bpm, 30), 300), self.e.frame, self._beat_at(self.e.frame))
+
+    def tap(self, now):
+        self.taps = [t for t in self.taps if now - t < 12 and self.taps[-1] > now - 2.5][-15:] + [now]
+        if len(self.taps) >= 4:
+            self.auto = False
+            bpm = 60 * (len(self.taps) - 1) / (self.taps[-1] - self.taps[0])
+            self._clock(min(max(bpm, 30), 300), self.e.frame, round(self._beat_at(self.e.frame)))
+
+    def downbeat(self):
+        b = self._beat_at(self.e.frame)
+        self._clock(self.e.bpm, self.e.frame, b - round(b) % 16 + (0 if self.auto else round(b) - b))
+
+    def shift(self, beats):
+        self._clock(self.e.bpm, self.e.frame, self._beat_at(self.e.frame) + beats)
+
+    def new_track(self):
+        self.tempo = Tempo()
+        self.history = []
+        self.e.reset()
+
+    def tick(self):
+        self.e.poll()
+        self.tempo.feed(self.e)
+        if self.morph:
+            start, beats, glide, late = self.morph
+            t = min(max((self.e.beat - start) / beats, 0), 1)
+            if self.e.beat < start - 1:
+                t = 1
+            if t >= 1:
+                self.morph = None
+                for k, v in late:
+                    self.set(k, v)
+            s = t * t * (3 - 2 * t)
+            for k, a, b in glide:
+                self.set_norm(k, a + (b - a) * s)
+
+    # Files
+    def bank(self):
+        return {"version": 1, "rig": self.snapshot(True), "scenes": self.scenes, "morph": self.morph_beats}
+
+    def save(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.bank(), indent=1, ensure_ascii=False))
+        tmp.replace(path)
+
+    def load(self, path):
+        d = json.loads(path.read_text())
+        self.apply(d["rig"])
+        self.scenes = (list(d.get("scenes", [])) + [None] * SCENES)[:SCENES]
+        self.morph_beats = d.get("morph", 0)
+        self.scene = -1
+        self.scenes_changed.emit()
+
+    @staticmethod
+    def _file(name):
+        if not name.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("nombre: solo letras, números, - y _")
+        return CONFIG / "banks" / f"{name}.json"
+
+    # Command line
+    COMMANDS = ("map", "unmap", "chain", "scene", "store", "morph", "bpm", "one", "nudge", "auto", "save", "load",
+                "banks", "route", "out", "init", "panic", "lufs", "help")
+
+    def complete(self, text):
+        head, _, last = text.rpartition(" ")
+        cmd = text.split(" ")[0]
+        if not head:
+            pool = list(self.COMMANDS) + list(self.e.by_name)
+        elif cmd == "map" and text.count(" ") == 1:
+            pool = [s.lower() for s in self.param("mx1.src").labels[1:]]
+        elif cmd in ("map", "unmap"):
+            pool = [n for n in self.e.by_name if not n.startswith("mx")]
+        elif cmd == "chain":
+            pool = [s.lower() for s in SLOTS]
+        else:
+            pool = [x.lower() for x in (self.e.by_name[cmd].labels if cmd in self.e.by_name else [])]
+        hits = [p for p in pool if p.startswith(last)]
+        if not hits:
+            return text, []
+        return (head + " " if head else "") + os.path.commonprefix(hits), hits
+
+    def run(self, line):
+        """Executes one command and returns the reply. Raises ValueError on bad input."""
+        a = shlex.split(line)
+        if not a:
+            return ""
+        cmd, args = a[0].lower(), a[1:]
+        if cmd in self.e.by_name:
+            p = self.param(cmd)
+            if args and args != ["?"]:
+                op = args.pop(0) if args[0] in ("+=", "-=", "*=", "=") else "="
+                if not args:
+                    raise ValueError("falta el valor")
+                v, now = p.parse(args[0]), self.get(cmd)
+                v = {"=": v, "+=": now + v, "-=": now - v, "*=": now * v}[op]
+                if not p.lo - 1e-6 <= v <= p.hi + 1e-6:
+                    raise ValueError(f"{cmd}: rango {p.text(p.lo)} … {p.text(p.hi)}")
+                self.set(cmd, v)
+            return f"{cmd} = {p.text(self.get(cmd))}   [{p.text(p.lo)} … {p.text(p.hi)}]"
+        try:
+            if cmd == "map":
+                src = [s.lower() for s in self.param("mx1.src").labels].index(args[0].lower())
+                if args[1] not in self.e.by_name:
+                    raise ValueError(f"destino desconocido: {args[1]}")
+                amt = float(args[2]) if len(args) > 2 else 0.25
+                return f"ruta {self.map(src, args[1], amt)}: {args[0]} → {args[1]} × {amt:+.2f}"
+            if cmd == "unmap":
+                return f"{self.unmap(args[0])} rutas eliminadas"
+            if cmd == "chain":
+                head = [SLOTS.index(s.upper()) for s in args]
+                if len(set(head)) != len(head):
+                    raise ValueError("módulo repetido")
+                self.set_order(head + [i for i in self.e.order if i not in head])
+                return " → ".join(SLOTS[i] for i in self.e.order)
+            if cmd in ("scene", "store"):
+                i = int(args[0]) - 1
+                if not 0 <= i < SCENES:
+                    raise ValueError("escena 1–8")
+                if cmd == "store":
+                    self.store(i, " ".join(args[1:]).upper()[:14] or None)
+                    return f"guardada en {i + 1}"
+                self.recall(i, float(args[1]) if len(args) > 1 else None)
+                return f"escena {i + 1}" if self.scenes[i] else f"escena {i + 1} vacía"
+            if cmd == "morph":
+                self.morph_beats = max(0, min(64, float(args[0])))
+                self.scenes_changed.emit()
+                return f"morph {self.morph_beats:g} beats"
+            if cmd == "bpm":
+                if args:
+                    self.set_bpm(float(args[0]))
+                return f"{self.e.bpm:.2f} BPM"
+            if cmd == "nudge":
+                self.shift(float(args[0]) / 1000 * self.e.bpm / 60)
+                return f"fase {float(args[0]):+g} ms"
+            if cmd == "save":
+                self.save(self._file(args[0]))
+                return f"banco {args[0]} guardado"
+            if cmd == "load":
+                self.load(self._file(args[0]))
+                return f"banco {args[0]} cargado"
+        except IndexError:
+            raise ValueError(f"{cmd}: faltan argumentos") from None
+        except FileNotFoundError:
+            raise ValueError(f"no existe el banco {args[0]}") from None
+        if cmd == "banks":
+            return "  ".join(sorted(p.stem for p in (CONFIG / "banks").glob("*.json"))) or "sin bancos"
+        if cmd == "one":
+            self.downbeat()
+            return "compás a 1"
+        if cmd == "auto":
+            self.auto = not self.auto
+            return f"seguimiento de tempo {'activo' if self.auto else 'bloqueado'}"
+        if cmd == "init":
+            self.init()
+            return "rig inicial"
+        if cmd == "panic":
+            self.panic()
+            return "panic"
+        if cmd == "lufs":
+            self.e.reset()
+            return "medidor de loudness a cero"
+        if cmd in ("route", "out", "help"):
+            self.action.emit(cmd, " ".join(args))
+            return ""
+        raise ValueError(f"no reconocido: {cmd}")

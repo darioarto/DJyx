@@ -1,1 +1,66 @@
 # DJyx
+
+A real-time DJ panel and signal processor for Spotify on Linux. It creates a virtual PipeWire output, runs only Spotify's audio through it and sends the result back to your speakers. It is not built for beginners.
+
+![Panel](docs/panel.png)
+
+## Signal path
+
+```
+Spotify → TRIM → [ ISO · PEQ · FILT · DECK · CRUSH · MOD · GATE · ECHO · VERB · COMP ] → WIDTH → OUT → LIMITER
+                   └───────────── any order: drag the modules ─────────────┘
+```
+
+| Module | What it does |
+|---|---|
+| ISO | 3-band isolator, 4th-order Linkwitz-Riley, with adjustable crossovers and kills |
+| PEQ | 8 bands, 7 shapes, stereo / mid / side / L / R, with a dynamic range per band |
+| FILT | One-knob LP–HP sweep, 12 or 24 dB/oct, with resonance and saturation |
+| DECK | Quantized roll, reverse and brake; releasing returns to the live position |
+| CRUSH · MOD · GATE | Bit depth and sample rate · flanger, phaser, chorus · 16-step gate |
+| ECHO · VERB | Tempo-synced tape echo with ducking and freeze · 8-line FDN reverb |
+| COMP · LIMITER | Bus compressor with sidechain filter · lookahead true-peak limiter |
+
+The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the step sequence and 4 macros, to any parameter outside the matrix itself. There are 8 scenes, with morph times set in beats.
+
+![Matrix](docs/matrix.png)
+
+## Install
+
+On Arch Linux:
+
+```
+sudo pacman -S --needed base-devel pipewire pyside6 python-numpy playerctl
+make
+make run
+```
+
+Press **CAPTURAR SPOTIFY** (capture Spotify) to bring the music into the panel. When you close it, Spotify goes back to its normal output. The interface is in Spanish.
+
+`python -m djyx --quantum 256` lowers the latency. `--fresh` ignores the saved session.
+
+## Control
+
+`?` lists every shortcut and `:` opens the console.
+
+```
+filt.pos -0.4
+eq3.gain += 3
+map lfo1 filt.pos 0.35
+chain deck filt echo
+store 2 DROP
+scene 2 8
+```
+
+Sessions and banks are stored in `~/.config/djyx`.
+
+## Limits
+
+- Spotify plays one track per account at a time, so there are no two decks.
+- The audio arrives live: a track cannot be sped up or skipped ahead from the panel's buffer.
+
+## Code
+
+- `engine/`: C++20 engine. `params.hpp` is the only parameter table; the interface reads it from there.
+- `djyx/`: Python interface built with PySide6.
+- `make test`: measures the engine (response, limiter, LUFS, tempo) and tests the interface without touching the system audio.
