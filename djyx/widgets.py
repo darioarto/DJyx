@@ -23,22 +23,22 @@ def mod_menu(parent, rig, name, pos):
     m.setFont(T.font(11))
     m.addAction(name).setEnabled(False)
     m.addSeparator()
-    sub = m.addMenu("modular con")
+    sub = m.addMenu("modulate with")
     for i, s in enumerate(rig.param("mx1.src").labels[1:], 1):
         sub.addAction(s, lambda i=i: _map(rig, i, name))
     for i, s, _, amt in rig.routes(name):
         label = rig.param("mx1.src").labels[s]
-        m.addAction(f"quitar {label} × {amt:+.2f}", lambda i=i: [rig.set(f"mx{i}.{k}", 0) for k in ("src", "dst", "amt")])
+        m.addAction(f"remove {label} × {amt:+.2f}", lambda i=i: [rig.set(f"mx{i}.{k}", 0) for k in ("src", "dst", "amt")])
     m.addSeparator()
-    m.addAction("valor exacto…", lambda: rig.action.emit("prefill", f"{name} "))
-    m.addAction("valor inicial", lambda: rig.set(name, rig.param(name).default))
+    m.addAction("exact value…", lambda: rig.action.emit("prefill", f"{name} "))
+    m.addAction("default value", lambda: rig.set(name, rig.param(name).default))
     m.exec(pos)
 
 
 def _map(rig, src, name):
     try:
         i = rig.map(src, name, 0.25)
-        rig.message.emit(f"ruta {i} creada: ajusta la cantidad con  mx{i}.amt", False)
+        rig.message.emit(f"route {i} created: set its amount with  mx{i}.amt", False)
     except ValueError as e:
         rig.message.emit(str(e), True)
 

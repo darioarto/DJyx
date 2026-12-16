@@ -107,7 +107,7 @@ check("bank round trip", abs(rig.get("eq3.gain") - 5.5) < 1e-3 and rig.scenes[0]
 
 for i in range(16):
     rig.map(1 + i % 11, rig.e.params[30 + i].name, 0.1) if len(rig.routes()) < 16 else None
-check("a full matrix is refused", "llena" in error("map lfo1 comp.mix 0.1"))
+check("a full matrix is refused", "full" in error("map lfo1 comp.mix 0.1"))
 rig.run("unmap all")
 
 g = win.eq

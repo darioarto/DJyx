@@ -11,9 +11,9 @@ from .window import Window
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="djyx", description="Panel de DJ para Spotify sobre PipeWire")
-    ap.add_argument("--quantum", type=int, default=512, help="tamaño de bloque en muestras a 48 kHz (64–2048)")
-    ap.add_argument("--fresh", action="store_true", help="ignora la sesión guardada")
+    ap = argparse.ArgumentParser(prog="djyx", description="DJ panel for Spotify on PipeWire")
+    ap.add_argument("--quantum", type=int, default=512, help="block size in samples at 48 kHz (64–2048)")
+    ap.add_argument("--fresh", action="store_true", help="ignore the saved session")
     args, rest = ap.parse_known_args()
     app = QApplication(sys.argv[:1] + rest)
     app.setApplicationName("DJyx")
@@ -26,9 +26,9 @@ def main():
         try:
             rig.load(session)
         except (ValueError, KeyError, TypeError, AttributeError) as e:
-            problem = f"sesión dañada, se ignora: {e}"
+            problem = f"damaged session ignored: {e}"
     if not rig.e.start(min(max(args.quantum, 64), 2048)):
-        sys.exit("djyx: no se pudo conectar con PipeWire")
+        sys.exit("djyx: could not connect to PipeWire")
     win = Window(rig)
     win.resize(1840, 1000)
     win.show()

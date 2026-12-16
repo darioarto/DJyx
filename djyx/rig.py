@@ -69,14 +69,14 @@ class Rig(QObject):
 
     def map(self, src, dst, amt):
         if dst.startswith("mx"):
-            raise ValueError("la matriz no puede modularse a sí misma")
+            raise ValueError("the matrix cannot modulate itself")
         used = self.routes()
         i = next((r[0] for r in used if r[1] == src and r[2] == dst), None)
         if i is None:
             busy = {r[0] for r in used}
             i = next((k for k in range(1, ROUTES + 1) if k not in busy), None)
         if i is None:
-            raise ValueError("matriz llena: 16 rutas en uso")
+            raise ValueError("matrix full: all 16 routes in use")
         self.set(f"mx{i}.amt", amt)
         self.set(f"mx{i}.src", src)
         self.set(f"mx{i}.dst", self.param(dst).index + 1)
@@ -138,7 +138,7 @@ class Rig(QObject):
 
     def recall(self, i, beats=None):
         if not self.scenes[i]:
-            self.message.emit(f"escena {i + 1} vacía", True)
+            self.message.emit(f"scene {i + 1} is empty", True)
             return
         self.apply(self.scenes[i], self.morph_beats if beats is None else beats)
         self.scene = i
@@ -241,7 +241,7 @@ class Rig(QObject):
     @staticmethod
     def _file(name):
         if not name.replace("-", "").replace("_", "").isalnum():
-            raise ValueError("nombre: solo letras, números, - y _")
+            raise ValueError("name: letters, digits, - and _ only")
         return CONFIG / "banks" / f"{name}.json"
 
     # Command line
@@ -277,37 +277,38 @@ class Rig(QObject):
             if args and args != ["?"]:
                 op = args.pop(0) if args[0] in ("+=", "-=", "*=", "=") else "="
                 if not args:
-                    raise ValueError("falta el valor")
+                    raise ValueError("missing value")
                 v, now = p.parse(args[0]), self.get(cmd)
                 v = {"=": v, "+=": now + v, "-=": now - v, "*=": now * v}[op]
                 if not p.lo - 1e-6 <= v <= p.hi + 1e-6:
-                    raise ValueError(f"{cmd}: rango {p.text(p.lo)} … {p.text(p.hi)}")
+                    raise ValueError(f"{cmd}: range {p.text(p.lo)} … {p.text(p.hi)}")
                 self.set(cmd, v)
             return f"{cmd} = {p.text(self.get(cmd))}   [{p.text(p.lo)} … {p.text(p.hi)}]"
         try:
             if cmd == "map":
                 src = [s.lower() for s in self.param("mx1.src").labels].index(args[0].lower())
                 if args[1] not in self.e.by_name:
-                    raise ValueError(f"destino desconocido: {args[1]}")
+                    raise ValueError(f"unknown destination: {args[1]}")
                 amt = float(args[2]) if len(args) > 2 else 0.25
-                return f"ruta {self.map(src, args[1], amt)}: {args[0]} → {args[1]} × {amt:+.2f}"
+                return f"route {self.map(src, args[1], amt)}: {args[0]} → {args[1]} × {amt:+.2f}"
             if cmd == "unmap":
-                return f"{self.unmap(args[0])} rutas eliminadas"
+                n = self.unmap(args[0])
+                return f"{n} route{'' if n == 1 else 's'} removed"
             if cmd == "chain":
                 head = [SLOTS.index(s.upper()) for s in args]
                 if len(set(head)) != len(head):
-                    raise ValueError("módulo repetido")
+                    raise ValueError("module listed twice")
                 self.set_order(head + [i for i in self.e.order if i not in head])
                 return " → ".join(SLOTS[i] for i in self.e.order)
             if cmd in ("scene", "store"):
                 i = int(args[0]) - 1
                 if not 0 <= i < SCENES:
-                    raise ValueError("escena 1–8")
+                    raise ValueError("scene must be 1–8")
                 if cmd == "store":
                     self.store(i, " ".join(args[1:]).upper()[:14] or None)
-                    return f"guardada en {i + 1}"
+                    return f"stored in {i + 1}"
                 self.recall(i, float(args[1]) if len(args) > 1 else None)
-                return f"escena {i + 1}" if self.scenes[i] else f"escena {i + 1} vacía"
+                return f"scene {i + 1}" if self.scenes[i] else f"scene {i + 1} is empty"
             if cmd == "morph":
                 self.morph_beats = max(0, min(64, float(args[0])))
                 self.scenes_changed.emit()
@@ -318,35 +319,35 @@ class Rig(QObject):
                 return f"{self.e.bpm:.2f} BPM"
             if cmd == "nudge":
                 self.shift(float(args[0]) / 1000 * self.e.bpm / 60)
-                return f"fase {float(args[0]):+g} ms"
+                return f"phase {float(args[0]):+g} ms"
             if cmd == "save":
                 self.save(self._file(args[0]))
-                return f"banco {args[0]} guardado"
+                return f"bank {args[0]} saved"
             if cmd == "load":
                 self.load(self._file(args[0]))
-                return f"banco {args[0]} cargado"
+                return f"bank {args[0]} loaded"
         except IndexError:
-            raise ValueError(f"{cmd}: faltan argumentos") from None
+            raise ValueError(f"{cmd}: missing arguments") from None
         except FileNotFoundError:
-            raise ValueError(f"no existe el banco {args[0]}") from None
+            raise ValueError(f"no bank named {args[0]}") from None
         if cmd == "banks":
-            return "  ".join(sorted(p.stem for p in (CONFIG / "banks").glob("*.json"))) or "sin bancos"
+            return "  ".join(sorted(p.stem for p in (CONFIG / "banks").glob("*.json"))) or "no banks"
         if cmd == "one":
             self.downbeat()
-            return "compás a 1"
+            return "bar set to 1"
         if cmd == "auto":
             self.auto = not self.auto
-            return f"seguimiento de tempo {'activo' if self.auto else 'bloqueado'}"
+            return f"tempo tracking {'on' if self.auto else 'locked'}"
         if cmd == "init":
             self.init()
-            return "rig inicial"
+            return "rig reset to defaults"
         if cmd == "panic":
             self.panic()
             return "panic"
         if cmd == "lufs":
             self.e.reset()
-            return "medidor de loudness a cero"
+            return "loudness meter reset"
         if cmd in ("route", "out", "help"):
             self.action.emit(cmd, " ".join(args))
             return ""
-        raise ValueError(f"no reconocido: {cmd}")
+        raise ValueError(f"unknown command: {cmd}")

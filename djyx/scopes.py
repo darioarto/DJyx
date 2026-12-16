@@ -256,7 +256,7 @@ class EqGraph(QWidget):
                 a.setChecked(int(self.rig.get(f"eq{i}.{key}")) == k)
             m.addSeparator()
         for key in ("freq", "gain", "q"):
-            m.addAction(f"modular {key}…", lambda key=key: mod_menu(self, self.rig, f"eq{i}.{key}", e.globalPos()))
+            m.addAction(f"modulate {key}…", lambda key=key: mod_menu(self, self.rig, f"eq{i}.{key}", e.globalPos()))
         m.exec(e.globalPos())
 
 

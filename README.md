@@ -35,7 +35,7 @@ make
 make run
 ```
 
-Press **CAPTURAR SPOTIFY** (capture Spotify) to bring the music into the panel. When you close it, Spotify goes back to its normal output. The interface is in Spanish.
+Press **CAPTURE SPOTIFY** to bring the music into the panel. When you close it, Spotify goes back to its normal output.
 
 `python -m djyx --quantum 256` lowers the latency. `--fresh` ignores the saved session.
 

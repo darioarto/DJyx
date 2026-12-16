@@ -17,23 +17,23 @@ HOLD = {K.Key_Q: "iso.klow", K.Key_W: "iso.kmid", K.Key_E: "iso.khigh", K.Key_A:
 LATCH = {K.Key_G: "echo.freeze", K.Key_H: "verb.freeze", K.Key_R: "verb.on", K.Key_J: "gate.on", K.Key_K: "mod.on",
          K.Key_L: "crush.on"}
 
-HELP = """MANTENER (Mayús = enclavar)            ENCLAVAR
- Q W E   kill graves / medios / agudos   G H    congelar echo / reverb
- A S D   roll / reverse / brake          R J    reverb / gate
- F       envío de echo                   K L    modulación / crusher
- V       señal original (A/B)
+HELP = """HOLD (Shift = latch)                   LATCH
+ Q W E   kill low / mid / high          G H    freeze echo / reverb
+ A S D   roll / reverse / brake         R J    reverb / gate
+ F       echo send                      K L    modulation / crusher
+ V       original signal (A/B)
 
-RELOJ                                  ESCENAS
- T       tap (4 o más)                   F1–F8         recuperar
- Intro   marcar el compás 1              Mayús+F1–F8   guardar
- ← →     fase ∓5 ms                      Tab           cambiar de página
- Z X     división del deck ÷ ×           Esc           panic
+CLOCK                                  SCENES
+ T       tap (4 or more)                F1–F8         recall
+ Enter   set beat 1 of the bar          Shift+F1–F8   store
+ ← →     phase ∓5 ms                    Tab           switch page
+ Z X     deck division ÷ ×              Esc           panic
 
-RATÓN
- arrastrar = valor · Mayús = fino · rueda = pasos · doble clic = valor inicial
- clic derecho = modulación y valor exacto · en el EQ: rueda = Q, Mayús+arrastrar = rango dinámico
+MOUSE
+ drag = value · Shift = fine · wheel = steps · double-click = default
+ right-click = modulation and exact value · on the EQ: wheel = Q, Shift+drag = dynamic range
 
-CONSOLA  ( : )                         Tab completa · ↑ ↓ historial
+CONSOLE  ( : )                         Tab completes · ↑ ↓ history
  filt.pos -0.4      eq3.gain += 3      echo.div 1/8D      comp.thr ?
  map lfo1 filt.pos 0.35                unmap filt.pos     unmap all
  chain deck filt echo                  store 2 DROP       scene 2 8
@@ -187,7 +187,7 @@ class SceneKey(QWidget):
         p.drawText(r.adjusted(7, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter, f"F{self.i + 1}")
         p.setPen(T.TEXT if s else T.FAINT)
         p.setFont(T.font(11))
-        p.drawText(r.adjusted(28, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, s["name"] if s else "vacía")
+        p.drawText(r.adjusted(28, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, s["name"] if s else "empty")
 
     def mousePressEvent(self, e):
         store = e.modifiers() & Qt.KeyboardModifier.ShiftModifier or e.button() == Qt.MouseButton.RightButton
@@ -200,7 +200,7 @@ class Console(QLineEdit):
         self.rig, self.past, self.at = rig, [], 0
         self.setFont(T.font(12))
         self.setFixedHeight(30)
-        self.setPlaceholderText(":  consola — help")
+        self.setPlaceholderText(":  console — help")
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.returnPressed.connect(self.submit)
 
@@ -292,7 +292,7 @@ class Window(QWidget):
         h.setSpacing(6)
         h.addWidget(text("DJyx", 22, T.HOT, True))
         h.addSpacing(10)
-        self.title = text("sin señal de Spotify", 14)
+        self.title = text("no Spotify signal", 14)
         self.title.setMinimumWidth(200)
         h.addWidget(self.title, 1)
         for s, c in (("|<", "previous"), ("> ||", "play-pause"), (">|", "next")):
@@ -315,9 +315,9 @@ class Window(QWidget):
         self.stat = text("", 11, T.DIM)
         self.stat.setFixedWidth(172)
         h.addWidget(self.stat)
-        self.out = Button("SALIDA", 64)
+        self.out = Button("OUTPUT", 64)
         self.out.clicked.connect(self._outputs)
-        self.route = Button("CAPTURAR SPOTIFY", 168)
+        self.route = Button("CAPTURE SPOTIFY", 168)
         self.route.clicked.connect(self._toggle_route)
         h.addWidget(self.out)
         h.addWidget(self.route)
@@ -347,7 +347,7 @@ class Window(QWidget):
         filt.body.addLayout(h)
         v.addWidget(iso)
         v.addWidget(filt)
-        mac = Panel(rig, "MACROS", hint="MAC1–4 en la matriz")
+        mac = Panel(rig, "MACROS", hint="MAC1–4 in the matrix")
         mac.row(*[Knob(rig, f"macro{i}", f"MAC {i}", 36, T.MOD) for i in range(1, 5)])
         mac.body.addStretch(1)
         v.addWidget(mac, 1)
@@ -355,7 +355,7 @@ class Window(QWidget):
 
     def _centre(self):
         rig = self.rig
-        p = Panel(rig, "PARAMETRIC EQ", "eq.on", "8 BANDAS · ST / M / S / L / R · DINÁMICO")
+        p = Panel(rig, "PARAMETRIC EQ", "eq.on", "8 BANDS · ST / M / S / L / R · DYNAMIC")
         self.eq = EqGraph(rig)
         p.body.addWidget(self.eq, 1)
         h = QHBoxLayout()
@@ -363,7 +363,7 @@ class Window(QWidget):
         self.bandname = text("", 22, T.HOT, True)
         self.bandname.setFixedWidth(26)
         h.addWidget(self.bandname)
-        self.band = {"on": Toggle(rig, "eq4.on", "ON", width=40), "type": Pick(rig, "eq4.type", "TIPO"), "ch": Pick(rig, "eq4.ch", "CANAL")}
+        self.band = {"on": Toggle(rig, "eq4.on", "ON", width=40), "type": Pick(rig, "eq4.type", "TYPE"), "ch": Pick(rig, "eq4.ch", "CHANNEL")}
         for k, n in (("freq", "FREQ"), ("gain", "GAIN"), ("q", "Q"), ("thr", "DYN THR"), ("range", "DYN RNG")):
             self.band[k] = Knob(rig, f"eq4.{k}", n, 38, T.MOD if k in ("thr", "range") else None)
         for k, w in self.band.items():
@@ -403,17 +403,17 @@ class Window(QWidget):
         deck.row(Toggle(rig, "deck.rev", "REVERSE", key="S"))
         deck.row(Toggle(rig, "deck.brake", "BRAKE", key="D"))
         deck.row(Pick(rig, "deck.div", "DIV  Z X", 62), kn("deck.stop", "STOP"))
-        deck.row(Toggle(rig, "deck.quant", "CUANTIZAR"))
+        deck.row(Toggle(rig, "deck.quant", "QUANTIZE"))
         crush = Panel(rig, "CRUSH", "crush.on", "L")
         crush.grid(2, kn("crush.bits"), kn("crush.down", "RATE"), kn("crush.drive"), kn("crush.mix"))
         mod = Panel(rig, "MOD", "mod.on", "K")
-        mod.row(Pick(rig, "mod.type", "TIPO", 66), Pick(rig, "mod.rate", "RATE", 54), Toggle(rig, "mod.sync", "SYNC"))
+        mod.row(Pick(rig, "mod.type", "TYPE", 66), Pick(rig, "mod.rate", "RATE", 54), Toggle(rig, "mod.sync", "SYNC"))
         mod.grid(3, kn("mod.hz", "FREE"), kn("mod.center", "CENTER"), kn("mod.depth"), kn("mod.fb", "FDBK"), kn("mod.mix"))
         gate = Panel(rig, "GATE", "gate.on", "J")
         gate.body.addWidget(Steps(rig), 1)
-        gate.row(Pick(rig, "gate.rate", "PASO"), kn("gate.depth"), kn("gate.smooth"))
+        gate.row(Pick(rig, "gate.rate", "STEP"), kn("gate.depth"), kn("gate.smooth"))
         echo = Panel(rig, "ECHO", "echo.on", "F")
-        echo.row(Pick(rig, "echo.div", "TIEMPO"), Toggle(rig, "echo.freeze", "FREEZE", T.TRACE, key="G"))
+        echo.row(Pick(rig, "echo.div", "TIME"), Toggle(rig, "echo.freeze", "FREEZE", T.TRACE, key="G"))
         echo.grid(3, kn("echo.fb", "FDBK"), kn("echo.hp"), kn("echo.lp"), kn("echo.ping"), kn("echo.duck"), kn("echo.mix"))
         verb = Panel(rig, "REVERB", "verb.on", "R")
         verb.row(Toggle(rig, "verb.freeze", "FREEZE", T.TRACE, key="H"))
@@ -439,14 +439,14 @@ class Window(QWidget):
         for i in range(1, 5):
             p = Panel(rig, f"LFO {i}")
             p.body.addWidget(Lfo(rig, i), 1)
-            p.row(Pick(rig, f"lfo{i}.shape", "FORMA"), Pick(rig, f"lfo{i}.rate", "RATE"))
+            p.row(Pick(rig, f"lfo{i}.shape", "SHAPE"), Pick(rig, f"lfo{i}.rate", "RATE"))
             p.row(Toggle(rig, f"lfo{i}.sync", "SYNC"), Knob(rig, f"lfo{i}.hz", "FREE", 34, T.MOD), Knob(rig, f"lfo{i}.phase", "PHASE", 34, T.MOD))
             h.addWidget(p, 3)
         m = Panel(rig, "ENVELOPE")
         m.body.addWidget(Lfo(rig, 5), 1)
         m.row(Knob(rig, "env.att", "ATTACK", 36, T.MOD), Knob(rig, "env.rel", "RELEASE", 36, T.MOD))
         h.addWidget(m, 2)
-        t = Panel(rig, "MATRIX", hint="clic = origen / destino · arrastrar = cantidad · clic derecho = borrar")
+        t = Panel(rig, "MATRIX", hint="click = source / destination · drag = amount · right-click = clear")
         g = QGridLayout()
         g.setHorizontalSpacing(14)
         g.setVerticalSpacing(0)
@@ -498,11 +498,11 @@ class Window(QWidget):
             self._toggle_route()
         elif what == "out":
             if not arg:
-                self.say("   ".join(f"{i + 1} {d}" for i, (_, d) in enumerate(self.outs)) or "sin salidas")
+                self.say("   ".join(f"{i + 1} {d}" for i, (_, d) in enumerate(self.outs)) or "no outputs")
             elif arg.isdigit() and 0 < int(arg) <= len(self.outs):
                 self._set_output(*self.outs[int(arg) - 1])
             else:
-                self.say("out: número de la lista", True)
+                self.say("out: pick a number from the list", True)
 
     def _help(self):
         self.help.adjustSize()
@@ -513,7 +513,7 @@ class Window(QWidget):
     def _outputs(self):
         m = QMenu(self)
         m.setFont(T.font(11))
-        m.addAction("predeterminada del sistema", lambda: self._set_output(None, "predeterminada"))
+        m.addAction("system default", lambda: self._set_output(None, "system default"))
         for n, d in self.outs:
             m.addAction(d, lambda n=n, d=d: self._set_output(n, d))
         m.exec(self.out.mapToGlobal(self.out.rect().bottomLeft()))
@@ -521,18 +521,18 @@ class Window(QWidget):
     def _set_output(self, name, label):
         if self.router:
             self.router.set_output(name)
-            self.say(f"salida: {label}")
+            self.say(f"output: {label}")
 
     def _toggle_route(self):
         if self.router:
             self.router.set_wanted(not self.router.wanted)
 
     def _routed(self, s):
-        self.route.set(s != "off", {"off": "CAPTURAR SPOTIFY", "waiting": "ESPERANDO…", "on": "SPOTIFY EN DJyx"}[s])
+        self.route.set(s != "off", {"off": "CAPTURE SPOTIFY", "waiting": "WAITING…", "on": "SPOTIFY IN DJyx"}[s])
 
     def _track(self, status, artist, title):
         new = (artist, title)
-        self.title.setText(f"{artist} — {title}" if title else "sin señal de Spotify")
+        self.title.setText(f"{artist} — {title}" if title else "no Spotify signal")
         if new != self.track:
             self.track = new
             self.rig.new_track()
@@ -560,7 +560,7 @@ class Window(QWidget):
             self.bpm.setText(f"{e.bpm:.2f}")
             self.auto.set(rig.auto)
             q = e.meter("quantum")
-            self.stat.setText(f"DSP {e.meter('load') * 100:4.1f}%  LAT {(q + 107) / RATE * 1000:4.1f}ms" if e.meter("running") else "SIN SEÑAL")
+            self.stat.setText(f"DSP {e.meter('load') * 100:4.1f}%  LAT {(q + 107) / RATE * 1000:4.1f}ms" if e.meter("running") else "NO SIGNAL")
             if self.msg_until and time.monotonic() > self.msg_until:
                 self.msg_until = 0
                 self.status.setText("")
@@ -603,7 +603,7 @@ class Window(QWidget):
             i = k - K.Key_F1
             if shift:
                 rig.store(i)
-                self.say(f"guardada en F{i + 1}")
+                self.say(f"stored in F{i + 1}")
             else:
                 rig.recall(i)
         elif k in (K.Key_Z, K.Key_X):
@@ -641,7 +641,7 @@ class Window(QWidget):
         try:
             self.rig.save(CONFIG / "session.json")
         except OSError as err:
-            print(f"djyx: no se pudo guardar la sesión: {err}")
+            print(f"djyx: could not save the session: {err}")
         if self.router:
             self.router.shutdown()
             self.player.stop()
