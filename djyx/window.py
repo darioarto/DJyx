@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLineEdit,
 
 from . import theme as T
 from . import hints
+from .cover import Cover
 from .core import RATE, SLOTS, SRC
 from .rig import CONFIG, LAYERS, PUNCH, SCENES
 from .router import Player, Router
@@ -321,7 +322,11 @@ class Window(QWidget):
         h.addWidget(Logo(28))
         h.addWidget(text("DJyx", 23, T.TEXT, True))
         h.addSpacing(10)
+        self.cover = Cover(38)
+        h.addWidget(self.cover)
+        h.addSpacing(4)
         self.title = text("no Spotify signal", 14)
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
         self.title.setMinimumWidth(200)
         h.addWidget(self.title, 1)
         self.title.hint = "Track", "Song playing in Spotify."
@@ -620,9 +625,10 @@ class Window(QWidget):
     def _routed(self, s):
         self.route.set(s != "off", {"off": "CAPTURE SPOTIFY", "waiting": "WAITING…", "on": "SPOTIFY IN DJyx"}[s])
 
-    def _track(self, status, artist, title):
+    def _track(self, status, artist, title, cover=""):
         new = (artist, title)
         self.title.setText(f"{artist} — {title}" if title else "no Spotify signal")
+        self.cover.load(cover)
         if new != self.track:
             self.track = new
             self.rig.new_track()

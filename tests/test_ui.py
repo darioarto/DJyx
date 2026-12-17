@@ -9,11 +9,14 @@ os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="djyx-test-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import numpy as np  # noqa: E402
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QBuffer, QByteArray, QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtNetwork import QNetworkReply  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from djyx import hints  # noqa: E402
+from djyx.cover import cover_url  # noqa: E402
 from djyx.core import SLOTS  # noqa: E402
 from djyx.rig import CONFIG, Rig  # noqa: E402
 from djyx.window import Window  # noqa: E402
@@ -264,6 +267,37 @@ QTest.keyClick(win, K.Key_M)
 rig.run("eq2.gain 3")
 rig.run("todevice")
 check("mix EQ moves to the device", rig.get("dq2.gain") == 3 and rig.get("eq2.gain") == 0)
+
+urls = {"https://i.scdn.co/image/a": True, "https://open.spotify.com/image/a": True, "http://i.scdn.co/a": False,
+        "https://evilscdn.co/a": False, "https://example.com/a": False, "file:///etc/passwd": False, "": False}
+check("covers come only from Spotify", all(bool(cover_url(u)) == want for u, want in urls.items()))
+
+
+class Reply:
+    def __init__(self, color):
+        image, self.data = QImage(64, 64, QImage.Format.Format_RGB32), QByteArray()
+        image.fill(QColor(color))
+        buffer = QBuffer(self.data)
+        buffer.open(QBuffer.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+
+    def error(self):
+        return QNetworkReply.NetworkError.NoError
+
+    def readAll(self):
+        return self.data
+
+    def deleteLater(self):
+        pass
+
+
+c = win.cover
+c.wanted = "new"
+c._done("new", Reply("#00ff00"))
+c._done("old", Reply("#ff0000"))
+shown = c.grab().toImage().pixelColor(19, 19).name()
+win._track("Playing", "A", "<b>T</b>", "")
+check("a late cover does not replace a newer one", shown == "#00ff00" and c.image is None and win.title.text() == "A — <b>T</b>", shown)
 
 rig.run("hints off")
 rig.save(CONFIG / "session.json")
