@@ -27,6 +27,7 @@ def main():
     if session.exists() and not args.fresh:
         try:
             rig.load(session)
+            rig.forget()
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             problem = f"damaged session ignored: {e}"
     if not rig.e.start(min(max(args.quantum, 64), 2048)):

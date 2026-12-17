@@ -29,7 +29,7 @@ def mod_menu(parent, rig, name, pos):
         sub.addAction(s, lambda i=i: _map(rig, i, name))
     for i, s, _, amt in rig.routes(name):
         label = rig.param("mx1.src").labels[s]
-        m.addAction(f"remove {label} × {amt:+.2f}", lambda i=i: [rig.set(f"mx{i}.{k}", 0) for k in ("src", "dst", "amt")])
+        m.addAction(f"remove {label} × {amt:+.2f}", lambda i=i: rig.clear_route(i))
     m.addSeparator()
     m.addAction("exact value…", lambda: rig.action.emit("prefill", f"{name} "))
     m.addAction("default value", lambda: rig.set(name, rig.param(name).default))

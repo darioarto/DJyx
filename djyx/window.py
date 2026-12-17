@@ -36,14 +36,14 @@ HELP = (
                               ("V", "original signal (A/B)"))),
     ("LATCH", (("G H", "freeze echo / reverb"), ("R J", "reverb / gate"), ("K L", "modulation / crusher"))),
     ("CLOCK", (("T", "tap, 4 or more"), ("Enter", "set beat 1 of the bar"), ("← →", "phase ∓5 ms"), ("Z X", "deck division ÷ ×"))),
-    ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Esc", "panic"))),
+    ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Ctrl+Z", "undo"), ("Ctrl+Shift+Z", "redo"), ("Esc", "panic"))),
     ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"),
                ("double-click", "default value"), ("right-click", "modulation and exact value"), ("rest 3 s", "explain the control"))),
     ("CONSOLE", ((":", "open"), ("Tab", "complete"), ("↑ ↓", "history"))),
     ("VALUES", (("filt.pos -0.4", "set"), ("eq3.gain += 3", "relative"), ("echo.div 1/8D", "by name"), ("comp.thr ?", "query"))),
     ("COMMANDS", (("map lfo1 filt.pos 0.35", "add a route"), ("unmap filt.pos", "or unmap all"), ("chain deck filt echo", "reorder"),
                   ("store 2 DROP", "scene 2 8 = recall over 8 beats"), ("save club", "load club, banks"),
-                  ("bpm 128", "nudge -6, auto, morph 4"), ("out", "route, lufs, init, panic"))),
+                  ("bpm 128", "nudge -6, auto, morph 4"), ("hints off", "no balloons; hints on brings them back"), ("out", "route, lufs, undo, redo, init, panic"))),
 )
 
 
@@ -160,8 +160,7 @@ class Route(QWidget):
         x = e.position().x()
         self.drag = False
         if e.button() == Qt.MouseButton.RightButton:
-            for k in ("src", "dst", "amt"):
-                self.rig.set(f"mx{self.i}.{k}", 0)
+            self.rig.clear_route(self.i)
         elif x >= c2:
             self.drag = True
             self._amount(x)
@@ -647,15 +646,18 @@ class Window(QWidget):
 
     def _release(self):
         for name in self.held.values():
-            self.rig.set(name, 0)
+            self.rig.set(name, 0, record=False)
         self.held.clear()
 
     def keyPressEvent(self, e):
-        if e.isAutoRepeat() and e.key() not in (K.Key_Left, K.Key_Right):
+        ctrl = e.modifiers() & Qt.KeyboardModifier.ControlModifier
+        if e.isAutoRepeat() and not ctrl and e.key() not in (K.Key_Left, K.Key_Right):
             return
         k, rig = e.key(), self.rig
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        if ctrl:
+            if k in (K.Key_Z, K.Key_Y):
+                self.say(rig.undo(redo=shift or k == K.Key_Y))
             return
         if e.text() == ":":
             self.console.setFocus()
@@ -667,7 +669,7 @@ class Window(QWidget):
                 rig.set(name, 0)  # a plain press frees a latched control
             else:
                 self.held[k] = name
-                rig.set(name, 1)
+                rig.set(name, 1, record=False)
         elif k in LATCH:
             rig.set(LATCH[k], rig.get(LATCH[k]) < 0.5)
         elif K.Key_F1 <= k <= K.Key_F8:
@@ -698,7 +700,7 @@ class Window(QWidget):
 
     def keyReleaseEvent(self, e):
         if not e.isAutoRepeat() and e.key() in self.held:
-            self.rig.set(self.held.pop(e.key()), 0)
+            self.rig.set(self.held.pop(e.key()), 0, record=False)
 
     def mousePressEvent(self, _):
         self.help.hide()

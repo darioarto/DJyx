@@ -45,7 +45,7 @@ Press **CAPTURE SPOTIFY** to bring the music into the panel. When you close it, 
 
 ## Control
 
-`?` lists every shortcut and `:` opens the console. Rest the pointer on any control for 3 seconds to see what it does.
+`?` lists every shortcut and `:` opens the console. Rest the pointer on any control for 3 seconds to see what it does; `hints off` disables that. `Ctrl+Z` undoes and `Ctrl+Shift+Z` redoes, up to 200 steps.
 
 ```
 filt.pos -0.4

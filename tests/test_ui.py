@@ -152,6 +152,78 @@ for x in range(5, win.width(), 120):
 b.hide()
 check("balloon stays inside and off the pointer", inside)
 
+rig.run("init")
+rig.run("bpm 120")
+rig.forget()
+clock = [1000.0]
+rig.now = lambda: clock[0]
+CTRL = Qt.KeyboardModifier.ControlModifier
+win.setFocus()
+
+
+def later(name, *values, gap=0.1):
+    clock[0] += 5
+    for v in values:
+        clock[0] += gap
+        rig.set(name, v)
+
+
+later("filt.pos", -0.1, -0.2, -0.3)
+later("verb.mix", 0.6)
+QTest.keyClick(win, K.Key_Z, CTRL)
+one = rig.get("verb.mix"), rig.get("filt.pos")
+QTest.keyClick(win, K.Key_Z, CTRL)
+two = rig.get("filt.pos")
+QTest.keyClick(win, K.Key_Z, CTRL | SHIFT)
+QTest.keyClick(win, K.Key_Y, CTRL)
+check("undo and redo; a drag is one step", abs(one[0] - .25) < 1e-3 and abs(one[1] + .3) < 1e-3 and abs(two) < 1e-6
+      and abs(rig.get("filt.pos") + .3) < 1e-3 and abs(rig.get("verb.mix") - .6) < 1e-3)
+depth = len(rig.done)
+for key in (K.Key_Q, K.Key_A, K.Key_V):
+    clock[0] += 5
+    QTest.keyClick(win, key)
+check("momentary keys stay out of the history", len(rig.done) == depth)
+rig.undo()
+later("eq2.gain", 3)
+check("a new change drops the redo list", rig.undo(redo=True) == "nothing to redo")
+
+before = rig.snapshot(True)
+rig.run("store 5 MINE")
+rig.run("scene 1 0")
+jumped = rig.snapshot(True) != before
+rig.undo()
+restored = rig.snapshot(True) == before
+rig.run("store 5 OVER")
+rig.undo()
+check("scene recall and overwrite are undone", jumped and restored and rig.scenes[4]["name"] == "MINE")
+rig.run("scene 1 4")
+goal = {k: v for k, v in rig.scenes[0]["values"].items() if k == "eq3.gain"}
+run(0.5)
+rig.undo()
+run(3)
+back = rig.snapshot(True) == before
+rig.undo(redo=True)
+check("undo stops a morph, redo lands on its target", back and abs(rig.get("eq3.gain") - goal["eq3.gain"]) < 1e-3)
+rig.undo()
+for k in range(260):
+    later("eq2.gain", k % 20)
+count = 0
+while not rig.undo().startswith("nothing"):
+    count += 1
+check("history is bounded", count == 200, str(count))
+
+rig.run("hints off")
+rig.save(CONFIG / "session.json")
+other = Rig()
+other.load(CONFIG / "session.json")
+kept = other.hints
+rig.run("hints")
+other.hints = False
+rig.run("save club")
+other.load(CONFIG / "banks" / "club.json")
+check("hints setting is remembered, banks ignore it", kept is False and rig.hints and other.hints is False
+      and bool(error("hints maybe")))
+
 QTest.keyPress(win, K.Key_S)
 win.close()
 check("closing releases punches and saves", rig.get("deck.rev") == 0 and (CONFIG / "session.json").exists())

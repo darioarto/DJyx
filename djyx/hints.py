@@ -153,7 +153,7 @@ class Balloon(QWidget):
                 self.popup(pos, *found)
 
     def poll(self):
-        busy = (not self.win.underMouse() or not self.win.isActiveWindow() or self.win.help.isVisible()
+        busy = (not self.win.rig.hints or not self.win.underMouse() or not self.win.isActiveWindow() or self.win.help.isVisible()
                 or QApplication.activePopupWidget() or QApplication.mouseButtons() != Qt.MouseButton.NoButton)
         self.rest(None if busy else self.win.mapFromGlobal(QCursor.pos()), time.monotonic())
 

@@ -2,6 +2,8 @@
 import json
 import os
 import shlex
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
@@ -14,6 +16,8 @@ PUNCH = ("deck.roll", "deck.rev", "deck.brake")
 # Scenes never touch gain staging, so recalling one cannot change the listening level.
 LOCAL = PUNCH + ("in.gain", "in.inv", "in.swap", "mst.gain", "mst.lim", "mst.ceil", "mst.rel", "mst.dry")
 ROUTES, SCENES = 16, 8
+UNDO_LIMIT = 200
+MOMENTARY = PUNCH + ("mst.dry",)  # performance gestures: undoing one would retrigger it
 
 
 class Rig(QObject):
@@ -35,10 +39,17 @@ class Rig(QObject):
         self.morph = None
         self.morph_beats = 0
         self.history = []
+        self.hints = True
+        self.now = time.monotonic
+        self.done, self.undone = [], []
+        self.depth, self.last = 0, None
 
     # Parameters
-    def set(self, name, value):
+    def set(self, name, value, record=True):
+        old = self.e.values[name]
         self.e.set(name, value)
+        if record and name not in MOMENTARY:
+            self._record(name, old, self.e.values[name])
         self.changed.emit(name)
 
     def get(self, name):
@@ -54,9 +65,75 @@ class Rig(QObject):
         p = self.param(name)
         self.set(name, min(max(self.get(name) + steps, p.lo), p.hi))
 
-    def set_order(self, order):
+    def set_order(self, order, record=True):
+        old = self.e.order
         self.e.set_order(order)
+        if record:
+            self._record("@order", old, self.e.order)
         self.chain.emit()
+
+    # Undo: each entry maps what changed to its old and new value
+    def _record(self, key, old, new):
+        now = self.now()
+        if not self.depth:
+            # One drag or wheel spin is one step; an EQ drag moves two values at practically the same time.
+            gap = now - self.last if self.last is not None else 1e9
+            if not (self.done and (gap < 0.02 or gap < 0.8 and key in self.done[-1])):
+                if old == new:
+                    return
+                self.done.append({})
+            self.last = now
+        self.done[-1].setdefault(key, [old, new])[1] = new
+        self.undone.clear()
+        del self.done[:-UNDO_LIMIT]
+
+    @contextmanager
+    def step(self):
+        """Everything changed inside is undone as a single step."""
+        if not self.depth:
+            self.done.append({})
+        self.depth += 1
+        try:
+            yield
+        finally:
+            self.depth -= 1
+            if not self.depth:
+                self.last = None
+                if not any(a != b for a, b in self.done[-1].values()):
+                    self.done.pop()
+
+    def forget(self):
+        self.done.clear()
+        self.undone.clear()
+
+    def undo(self, redo=False):
+        source, target = (self.undone, self.done) if redo else (self.done, self.undone)
+        word, side = ("redo", 1) if redo else ("undo", 0)
+        while source:
+            entry = source.pop()
+            if any(a != b for a, b in entry.values()):
+                break
+        else:
+            return f"nothing to {word}"
+        self.morph = None
+        self.last = None
+        for key, pair in entry.items():
+            if key == "@order":
+                self.set_order(pair[side], record=False)
+            elif key == "@scenes":
+                self.scenes = list(pair[side])
+                self.scene = -1
+                self.scenes_changed.emit()
+            else:
+                self.set(key, pair[side], record=False)
+        target.append(entry)
+        if len(entry) > 1:
+            return f"{word}: {len(entry)} changes"
+        (key, pair), = entry.items()
+        if key[0] == "@":
+            return f"{word}: {'module order' if key == '@order' else 'scenes'}"
+        p = self.param(key)
+        return f"{word}: {key} {p.text(pair[1 - side])} → {p.text(pair[side])}"
 
     # Modulation matrix
     def routes(self, dst=None):
@@ -77,17 +154,23 @@ class Rig(QObject):
             i = next((k for k in range(1, ROUTES + 1) if k not in busy), None)
         if i is None:
             raise ValueError("matrix full: all 16 routes in use")
-        self.set(f"mx{i}.amt", amt)
-        self.set(f"mx{i}.src", src)
-        self.set(f"mx{i}.dst", self.param(dst).index + 1)
+        with self.step():
+            self.set(f"mx{i}.amt", amt)
+            self.set(f"mx{i}.src", src)
+            self.set(f"mx{i}.dst", self.param(dst).index + 1)
         return i
 
     def unmap(self, dst):
         hits = self.routes(None if dst == "all" else dst)
-        for r in hits:
-            for k in ("src", "dst", "amt"):
-                self.set(f"mx{r[0]}.{k}", 0)
+        with self.step():
+            for r in hits:
+                self.clear_route(r[0])
         return len(hits)
+
+    def clear_route(self, i):
+        with self.step():
+            for k in ("src", "dst", "amt"):
+                self.set(f"mx{i}.{k}", 0)
 
     # Snapshots
     def snapshot(self, everything=False):
@@ -109,6 +192,10 @@ class Rig(QObject):
         return out, order if sorted(order) == list(range(len(SLOTS))) else self.e.order
 
     def apply(self, snap, beats=0):
+        with self.step():
+            self._apply(snap, beats)
+
+    def _apply(self, snap, beats):
         values, order = self._resolve(snap)
         self.morph = None
         if list(order) != self.e.order:
@@ -122,17 +209,22 @@ class Rig(QObject):
             p = self.param(k)
             if p.curve == BOOL and not v and self.get(k):
                 late.append((k, v))  # switch off only once the morph is done
+                self._record(k, self.get(k), v)
             elif p.curve >= INT:
                 self.set(k, v)
             elif abs(p.norm(v) - p.norm(self.get(k))) > 1e-4:
                 glide.append((k, p.norm(self.get(k)), p.norm(v)))
+                self._record(k, self.get(k), p.denorm(p.norm(v)))
         self.morph = (self.e.beat, beats, glide, late)
 
     def store(self, i, name=None):
         old = self.scenes[i]
         snap = self.snapshot()
         snap["name"] = name or (old or {}).get("name") or f"SCENE {i + 1}"
+        old = list(self.scenes)
         self.scenes[i] = snap
+        with self.step():
+            self._record("@scenes", old, list(self.scenes))
         self.scene = i
         self.scenes_changed.emit()
 
@@ -145,15 +237,18 @@ class Rig(QObject):
         self.scenes_changed.emit()
 
     def init(self):
-        self.set_order(list(range(len(SLOTS))))
-        for p in self.e.params:
-            if p.name not in LOCAL:
-                self.set(p.name, p.default)
+        self.morph = None
+        with self.step():
+            self.set_order(list(range(len(SLOTS))))
+            for p in self.e.params:
+                if p.name not in LOCAL:
+                    self.set(p.name, p.default)
 
     def panic(self):
         self.morph = None
-        for k in PUNCH + ("iso.klow", "iso.kmid", "iso.khigh", "echo.freeze", "verb.freeze", "mst.dry", "filt.pos"):
-            self.set(k, 0)
+        with self.step():
+            for k in PUNCH + ("iso.klow", "iso.kmid", "iso.khigh", "echo.freeze", "verb.freeze", "mst.dry", "filt.pos"):
+                self.set(k, 0)
         self.e.reset(True)
 
     # Beat clock
@@ -215,14 +310,14 @@ class Rig(QObject):
             if t >= 1:
                 self.morph = None
                 for k, v in late:
-                    self.set(k, v)
+                    self.set(k, v, record=False)
             s = t * t * (3 - 2 * t)
             for k, a, b in glide:
-                self.set_norm(k, a + (b - a) * s)
+                self.set(k, self.param(k).denorm(a + (b - a) * s), record=False)
 
     # Files
     def bank(self):
-        return {"version": 1, "rig": self.snapshot(True), "scenes": self.scenes, "morph": self.morph_beats}
+        return {"version": 1, "rig": self.snapshot(True), "scenes": self.scenes, "morph": self.morph_beats, "hints": self.hints}
 
     def save(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -232,8 +327,13 @@ class Rig(QObject):
 
     def load(self, path):
         d = json.loads(path.read_text())
-        self.apply(d["rig"])
-        self.scenes = (list(d.get("scenes", [])) + [None] * SCENES)[:SCENES]
+        with self.step():
+            self.apply(d["rig"])
+            old = self.scenes
+            self.scenes = (list(d.get("scenes", [])) + [None] * SCENES)[:SCENES]
+            self._record("@scenes", list(old), list(self.scenes))
+        if path == CONFIG / "session.json":
+            self.hints = bool(d.get("hints", True))  # a preference: loading a bank leaves it alone
         self.morph_beats = d.get("morph", 0)
         self.scene = -1
         self.scenes_changed.emit()
@@ -246,7 +346,7 @@ class Rig(QObject):
 
     # Command line
     COMMANDS = ("map", "unmap", "chain", "scene", "store", "morph", "bpm", "one", "nudge", "auto", "save", "load",
-                "banks", "route", "out", "init", "panic", "lufs", "help")
+                "banks", "route", "out", "init", "panic", "lufs", "undo", "redo", "hints", "help")
 
     def complete(self, text):
         head, _, last = text.rpartition(" ")
@@ -259,6 +359,8 @@ class Rig(QObject):
             pool = [n for n in self.e.by_name if not n.startswith("mx")]
         elif cmd == "chain":
             pool = [s.lower() for s in SLOTS]
+        elif cmd == "hints":
+            pool = ["on", "off"]
         else:
             pool = [x.lower() for x in (self.e.by_name[cmd].labels if cmd in self.e.by_name else [])]
         hits = [p for p in pool if p.startswith(last)]
@@ -338,6 +440,14 @@ class Rig(QObject):
         if cmd == "auto":
             self.auto = not self.auto
             return f"tempo tracking {'on' if self.auto else 'locked'}"
+        if cmd in ("undo", "redo"):
+            return self.undo(cmd == "redo")
+        if cmd == "hints":
+            want = args[0].lower() if args else "off" if self.hints else "on"
+            if want not in ("on", "off"):
+                raise ValueError("hints: on or off")
+            self.hints = want == "on"
+            return f"hints {want}"
         if cmd == "init":
             self.init()
             return "rig reset to defaults"
