@@ -72,3 +72,11 @@ Sessions and banks are stored in `~/.config/djyx`.
 ## Credits
 
 The interface uses [Geist](https://github.com/vercel/geist-font), under the SIL Open Font License (`djyx/assets/Geist-OFL.txt`).
+
+## License
+
+Copyright (C) 2026 Darío Arto
+
+DJyx is free software: you can redistribute it and modify it under the terms of the [GNU General Public License](LICENSE), version 3 or any later version. It comes without any warranty.
+
+The Geist font keeps its own license, the SIL Open Font License 1.1.
