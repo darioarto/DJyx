@@ -33,12 +33,23 @@ The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the
 On Arch Linux:
 
 ```
-sudo pacman -S --needed base-devel pipewire pyside6 qt6-svg python-numpy playerctl
-make
-make run
+git clone https://github.com/darioarto/DJyx.git
+cd DJyx
+./install.sh
 ```
 
-`make install` adds DJyx and its icon to your application menu; `make uninstall` removes them. The launcher points to this folder, so run it again if you move it.
+The menu offers to install, update, repair or uninstall, and lets you choose each part. It asks for `sudo` only to install packages from the official repositories. DJyx stays in the folder you cloned, so keep it.
+
+| Command | What it does |
+|---|---|
+| `./install.sh install --yes` | Installs with the default choices |
+| `./install.sh install --portable` | Builds for any 64-bit PC from about 2009 on, for example for a USB drive |
+| `./install.sh update` | Downloads the latest version and rebuilds |
+| `./install.sh check` | Looks for problems without changing anything |
+| `./install.sh repair` | Finds problems and lets you choose what to fix |
+| `./install.sh uninstall` | Removes DJyx and asks before deleting your settings |
+
+To run it without installing, use `make run`.
 
 Press **CAPTURE SPOTIFY** to bring the music into the panel. When you close it, Spotify goes back to its normal output.
 

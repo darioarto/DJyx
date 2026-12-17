@@ -1,3 +1,6 @@
+# Written by install.sh to remember a portable build.
+-include config.mk
+
 CXX      ?= g++
 CXXFLAGS ?= -O3 -march=native
 CXXFLAGS += -std=c++20 -fPIC -fno-math-errno -Wall -Wextra
@@ -6,9 +9,11 @@ PW_LIBS  := $(shell pkg-config --libs libpipewire-0.3)
 DATA     := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)
 LIB      := build/libdjyx.so
 
-$(LIB): engine/capi.cpp $(wildcard engine/*.hpp)
+$(LIB): engine/capi.cpp $(wildcard engine/*.hpp config.mk)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(PW_FLAGS) -shared -o $@ $< $(PW_LIBS)
+
+all: $(LIB)
 
 run: $(LIB)
 	python -m djyx
@@ -32,4 +37,6 @@ uninstall:
 clean:
 	rm -rf build
 
-.PHONY: run test install uninstall clean
+.DEFAULT_GOAL := all
+
+.PHONY: all run test install uninstall clean
