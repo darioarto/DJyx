@@ -14,7 +14,8 @@ inline constexpr uint32_t kRing = 1u << 16;
 
 enum Meter : int {
     InL, InR, OutL, OutR, InRms, OutRms, GrComp, GrLim, LufsM, LufsS, LufsI, TruePk, Corr, Load,
-    Quantum, Running, DeckMode, FilterSide, Dyn0, Src0 = Dyn0 + kBands, MeterCount = Src0 + kSources
+    Quantum, Running, DeckMode, FilterSide, Dyn0, Src0 = Dyn0 + kBands, DevDyn0 = Src0 + kSources,
+    MeterCount = DevDyn0 + kBands
 };
 
 // Gated loudness following ITU-R BS.1770.
@@ -143,11 +144,11 @@ public:
 private:
     struct Clock { double bpm = 120, anchor = 0, base = 0; } clk_, next_;
     struct Chain {
-        Isolator iso; ParametricEq eq; SweepFilter filt; DeckBuffer deck; Crusher crush;
+        Isolator iso; ParametricEq eq, dev; SweepFilter filt; DeckBuffer deck; Crusher crush;
         Modulation mod; StepGate gate; Echo echo; Reverb verb; BusComp comp;
         Limiter lim;
         OnePole side[2], dc[2];
-        Ramp in, out, width;
+        Ramp in, out, width, pre;
     };
     std::unique_ptr<Chain> c_ = std::make_unique<Chain>();
     std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
@@ -167,7 +168,7 @@ private:
     void fresh() {
         auto& c = *c_;
         c.iso = {}; c.filt = {};
-        for (auto& b : c.eq.b) b = {};
+        c.eq = {}; c.dev = {};
         for (int i = 0; i < 2; i++) {
             c.echo.d[i].clear(); c.mod.d[i].clear(); c.lim.d[i].clear();
             c.echo.hp[i] = c.echo.lp[i] = {};
@@ -280,7 +281,7 @@ private:
         for (int s = 0; s < kSlots; s++) {
             switch ((cur_ >> (4 * s)) & 15) {
                 case 0: c.iso.process(L, R, n, x); break;
-                case 1: c.eq.process(L, R, n, x); break;
+                case 1: c.eq.process(L, R, n, x, 0); break;
                 case 2: c.filt.process(L, R, n, x); break;
                 case 3: c.deck.process(L, R, n, x); break;
                 case 4: c.crush.process(L, R, n, x); break;
@@ -306,6 +307,13 @@ private:
             L[i] = lerp((m + s) * g, dl[i], a);
             R[i] = lerp((m - s) * g, dr[i], a);
         }
+        c.pre.to(x.on(p.eq[1].on) ? db2lin(val_[p.dq_gain]) : 1.f, n);
+        for (int i = 0; i < n; i++) {
+            const float g = c.pre.next();
+            L[i] *= g;
+            R[i] *= g;
+        }
+        c.dev.process(L, R, n, x, 1);
         c.lim.process(L, R, n, x);
 
         bool bad = false;
@@ -361,7 +369,10 @@ private:
         set(Quantum, float(n));
         set(DeckMode, float(c_->deck.mode));
         set(FilterSide, c_->filt.high ? 1.f : -1.f);
-        for (int i = 0; i < kBands; i++) set(Dyn0 + i, c_->eq.b[i].dyn);
+        for (int i = 0; i < kBands; i++) {
+            set(Dyn0 + i, c_->eq.b[i].dyn);
+            set(DevDyn0 + i, c_->dev.b[i].dyn);
+        }
         for (int i = 0; i < kSources; i++) set(Src0 + i, src_[i]);
         for (size_t i = 0; i < p.defs.size(); i++) live[i].store(used_[i], std::memory_order_relaxed);
     }

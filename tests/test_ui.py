@@ -212,6 +212,59 @@ while not rig.undo().startswith("nothing"):
     count += 1
 check("history is bounded", count == 200, str(count))
 
+rig.run("init")
+for q in rig.eq_names("dq"):
+    rig.set(q, rig.param(q).default)
+rig.set_device("headphones", "Corsair")
+rig.run("dq3.gain 4")
+rig.run("store 6 DEV")
+rig.run("eq3.gain -2")
+rig.set_device("speaker", "JBL")
+fresh = rig.get("dq3.gain") == 0 and rig.get("eq3.gain") == -2
+rig.run("dq3.gain -6")
+rig.run("scene 6 0")
+rig.run("init")
+untouched = rig.get("dq3.gain") == -6
+rig.set_device("headphones", "Corsair")
+recalled = abs(rig.get("dq3.gain") - 4) < 1e-3
+while not rig.undo().startswith("nothing"):
+    pass
+check("each output keeps its own EQ", fresh and untouched and recalled and abs(rig.get("dq3.gain") - 4) < 1e-3)
+rig.keep_device()
+again = Rig()
+again.load_devices()
+again.set_device("speaker", "JBL")
+check("device EQs survive a restart", abs(again.get("dq3.gain") + 6) < 1e-3)
+
+rig.run("init")
+rig.forget()
+win.setFocus()
+rig.run("eq4.gain 5")
+rig.swap_slot()
+rig.run("eq4.gain -5")
+QTest.keyClick(win, K.Key_C)
+a = rig.get("eq4.gain"), rig.slots["eq"][0]
+QTest.keyClick(win, K.Key_C)
+b_ = rig.get("eq4.gain"), rig.slots["eq"][0]
+rig.undo()
+check("A/B keeps both versions, undo included", a == (5, 0) and b_ == (-5, 1) and rig.slots["eq"][0] == 0 and rig.get("eq4.gain") == 5)
+QTest.keyClick(win, K.Key_M)
+check("M edits the device EQ", rig.layer == "dq" and win.band["gain"].name == "dq5.gain" and not win.preamp.isHidden())
+QTest.keyPress(win, K.Key_B)
+heard = rig.get("dq.listen")
+QTest.keyRelease(win, K.Key_B)
+p = win.eq._node(2).toPoint()
+QTest.mousePress(win.eq, Qt.MouseButton.MiddleButton, pos=p)
+solo = rig.get("dq.listen")
+win.tick()
+win.grab()
+QTest.mouseRelease(win.eq, Qt.MouseButton.MiddleButton, pos=p)
+check("B and the middle button listen to a band", heard == 5 and solo == 2 and rig.get("dq.listen") == 0)
+QTest.keyClick(win, K.Key_M)
+rig.run("eq2.gain 3")
+rig.run("todevice")
+check("mix EQ moves to the device", rig.get("dq2.gain") == 3 and rig.get("eq2.gain") == 0)
+
 rig.run("hints off")
 rig.save(CONFIG / "session.json")
 other = Rig()

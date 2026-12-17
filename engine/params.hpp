@@ -41,8 +41,10 @@ struct Params {
 
     struct { int gain, inv, swap; } in;
     struct { int on, low, mid, high, klow, kmid, khigh, f1, f2; } iso;
-    struct Band { int on, type, freq, gain, q, ch, thr, range; } eq[kBands];
-    int eq_on;
+    // Two equalisers: 0 "eq" is creative and lives in the chain, 1 "dq" corrects the output device.
+    struct Band { int on, type, freq, gain, q, ch, thr, range; };
+    struct { int on, listen; Band b[kBands]; } eq[2];
+    int dq_gain;
     struct { int on, pos, res, slope, drive; } filt;
     struct { int on, roll, rev, brake, div, quant, stop; } deck;
     struct { int on, bits, down, drive, mix; } crush;
@@ -83,21 +85,26 @@ struct Params {
         iso.f1 = add("iso.f1", 60, 600, 220, Log, "Hz");
         iso.f2 = add("iso.f2", 1000, 8000, 2800, Log, "Hz");
 
-        eq_on = flag("eq.on", true);
         const float f[kBands] = {32, 80, 200, 500, 1200, 3000, 7500, 14000};
         const int t[kBands] = {4, 1, 0, 0, 0, 0, 0, 2};
-        for (int i = 0; i < kBands; i++) {
-            auto p = "eq" + std::to_string(i + 1) + ".";
-            auto& b = eq[i];
-            b.on = flag(p + "on", i != 0);
-            b.type = pick(p + "type", t[i], "BELL,LSH,HSH,LP,HP,NOTCH,BP");
-            b.freq = add(p + "freq", 20, 20000, f[i], Log, "Hz");
-            b.gain = add(p + "gain", -24, 24, 0, Lin, "dB");
-            b.q = add(p + "q", 0.1f, 24, 0.71f, Log, "");
-            b.ch = pick(p + "ch", 0, "ST,MID,SIDE,L,R");
-            b.thr = add(p + "thr", -60, 0, -24, Lin, "dB");
-            b.range = add(p + "range", -18, 18, 0, Lin, "dB");
+        for (int l = 0; l < 2; l++) {
+            const std::string layer = l ? "dq" : "eq";
+            eq[l].on = flag(layer + ".on", true);
+            eq[l].listen = add(layer + ".listen", 0, kBands, 0, Int);
+            for (int i = 0; i < kBands; i++) {
+                auto p = layer + std::to_string(i + 1) + ".";
+                auto& b = eq[l].b[i];
+                b.on = flag(p + "on", i != 0);
+                b.type = pick(p + "type", t[i], "BELL,LSH,HSH,LP,HP,NOTCH,BP");
+                b.freq = add(p + "freq", 20, 20000, f[i], Log, "Hz");
+                b.gain = add(p + "gain", -24, 24, 0, Lin, "dB");
+                b.q = add(p + "q", 0.1f, 24, 0.71f, Log, "");
+                b.ch = pick(p + "ch", 0, "ST,MID,SIDE,L,R");
+                b.thr = add(p + "thr", -60, 0, -24, Lin, "dB");
+                b.range = add(p + "range", -18, 18, 0, Lin, "dB");
+            }
         }
+        dq_gain = add("dq.gain", -24, 12, 0, Lin, "dB");
 
         filt.on = flag("filt.on", true);
         filt.pos = add("filt.pos", -1, 1, 0);

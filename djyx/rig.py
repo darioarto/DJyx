@@ -12,12 +12,18 @@ from .core import BOOL, INT, RATE, SLOTS, Engine
 from .tempo import Tempo
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "djyx"
-PUNCH = ("deck.roll", "deck.rev", "deck.brake")
+PUNCH = ("deck.roll", "deck.rev", "deck.brake", "eq.listen", "dq.listen")
 # Scenes never touch gain staging, so recalling one cannot change the listening level.
 LOCAL = PUNCH + ("in.gain", "in.inv", "in.swap", "mst.gain", "mst.lim", "mst.ceil", "mst.rel", "mst.dry")
 ROUTES, SCENES = 16, 8
+LAYERS = {"eq": "MIX", "dq": "DEVICE"}
 UNDO_LIMIT = 200
 MOMENTARY = PUNCH + ("mst.dry",)  # performance gestures: undoing one would retrigger it
+
+
+def is_device(name):
+    """The device EQ belongs to the headphones or speaker, never to a scene or bank."""
+    return name.startswith("dq")
 
 
 class Rig(QObject):
@@ -26,6 +32,7 @@ class Rig(QObject):
     scenes_changed = Signal()
     message = Signal(str, bool)
     action = Signal(str, str)
+    eq_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -43,6 +50,10 @@ class Rig(QObject):
         self.now = time.monotonic
         self.done, self.undone = [], []
         self.depth, self.last = 0, None
+        self.layer = "eq"
+        self.slots = {k: (0, None) for k in LAYERS}  # active slot (0 A, 1 B) and the values of the other one
+        self.device, self.device_label = None, ""
+        self.devices = {}
 
     # Parameters
     def set(self, name, value, record=True):
@@ -120,6 +131,9 @@ class Rig(QObject):
         for key, pair in entry.items():
             if key == "@order":
                 self.set_order(pair[side], record=False)
+            elif key.startswith("@slot"):
+                self.slots[key[5:]] = pair[side]
+                self.eq_changed.emit()
             elif key == "@scenes":
                 self.scenes = list(pair[side])
                 self.scene = -1
@@ -174,7 +188,7 @@ class Rig(QObject):
 
     # Snapshots
     def snapshot(self, everything=False):
-        v = {k: round(x, 6) for k, x in self.e.values.items() if everything or k not in LOCAL}
+        v = {k: round(x, 6) for k, x in self.e.values.items() if (everything or k not in LOCAL) and not is_device(k)}
         for i in range(1, ROUTES + 1):
             d = int(self.get(f"mx{i}.dst"))
             v[f"mx{i}.dst"] = self.e.params[d - 1].name if d else ""  # by name: survives new parameters
@@ -183,7 +197,7 @@ class Rig(QObject):
     def _resolve(self, snap):
         out = {}
         for k, v in snap.get("values", {}).items():
-            if k not in self.e.by_name or k in PUNCH:
+            if k not in self.e.by_name or k in PUNCH or is_device(k):
                 continue
             if k.endswith(".dst"):
                 v = self.e.by_name[v].index + 1 if v in self.e.by_name else 0
@@ -241,7 +255,7 @@ class Rig(QObject):
         with self.step():
             self.set_order(list(range(len(SLOTS))))
             for p in self.e.params:
-                if p.name not in LOCAL:
+                if p.name not in LOCAL and not is_device(p.name):
                     self.set(p.name, p.default)
 
     def panic(self):
@@ -250,6 +264,81 @@ class Rig(QObject):
             for k in PUNCH + ("iso.klow", "iso.kmid", "iso.khigh", "echo.freeze", "verb.freeze", "mst.dry", "filt.pos"):
                 self.set(k, 0)
         self.e.reset(True)
+
+    # Equaliser layers
+    def eq_names(self, layer):
+        return [n for n in self.e.by_name if n.startswith(layer) and n not in PUNCH]
+
+    def eq_values(self, layer):
+        return {n: self.get(n) for n in self.eq_names(layer)}
+
+    def set_layer(self, layer):
+        self.set(f"{self.layer}.listen", 0)
+        self.layer = layer
+        self.eq_changed.emit()
+
+    def flat(self):
+        with self.step():
+            for n in self.eq_names(self.layer):
+                self.set(n, self.param(n).default)
+
+    def swap_slot(self):
+        """Switches the current layer between A and B. B starts as a copy of A."""
+        k = self.layer
+        active, other = self.slots[k]
+        now = self.eq_values(k)
+        with self.step():
+            for n, v in (other or now).items():
+                self.set(n, v)
+            old, self.slots[k] = self.slots[k], (1 - active, now)
+            self._record("@slot" + k, old, self.slots[k])
+        self.eq_changed.emit()
+        return "AB"[1 - active]
+
+    def to_device(self):
+        """Moves the mix EQ into the device EQ, so it stays with these headphones or speaker."""
+        with self.step():
+            self.set("dq.gain", 0)
+            for n, v in self.eq_values("eq").items():
+                self.set("dq" + n[2:], v)
+                self.set(n, self.param(n).default)
+
+    def set_device(self, name, label):
+        """Loads the correction of an output. Returns whether it already had one."""
+        if not name or name == self.device:
+            return False
+        self.keep_device()
+        self.device, self.device_label = name, label
+        known = self.devices.get(name)
+        values = (known or {}).get("values", {})
+        for n in self.eq_names("dq"):
+            v = values.get(n, self.param(n).default)
+            self.set(n, v if isinstance(v, (int, float)) else self.param(n).default, record=False)
+        self.slots["dq"] = (0, None)
+        # Undoing across devices would put one device's correction on another.
+        for stack in (self.done, self.undone):
+            for entry in stack:
+                for k in [k for k in entry if is_device(k) or k == "@slotdq"]:
+                    del entry[k]
+            stack[:] = [e for e in stack if e]
+        self.last = None
+        self.eq_changed.emit()
+        return known is not None
+
+    def keep_device(self):
+        """Saves the correction of the current device if it has changed."""
+        if not self.device:
+            return
+        entry = {"label": self.device_label, "values": {k: round(v, 6) for k, v in self.eq_values("dq").items()}}
+        if self.devices.get(self.device) != entry:
+            self.devices[self.device] = entry
+            self._write(CONFIG / "devices.json", self.devices)
+
+    def load_devices(self):
+        path = CONFIG / "devices.json"
+        if path.exists():
+            d = json.loads(path.read_text())
+            self.devices = {k: v for k, v in d.items() if isinstance(v, dict) and isinstance(v.get("values"), dict)}
 
     # Beat clock
     def _beat_at(self, frame):
@@ -320,9 +409,13 @@ class Rig(QObject):
         return {"version": 1, "rig": self.snapshot(True), "scenes": self.scenes, "morph": self.morph_beats, "hints": self.hints}
 
     def save(self, path):
+        self._write(path, self.bank())
+
+    @staticmethod
+    def _write(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.bank(), indent=1, ensure_ascii=False))
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
         tmp.replace(path)
 
     def load(self, path):
@@ -346,7 +439,7 @@ class Rig(QObject):
 
     # Command line
     COMMANDS = ("map", "unmap", "chain", "scene", "store", "morph", "bpm", "one", "nudge", "auto", "save", "load",
-                "banks", "route", "out", "init", "panic", "lufs", "undo", "redo", "hints", "help")
+                "banks", "route", "out", "init", "panic", "lufs", "undo", "redo", "hints", "mix", "device", "ab", "flat", "todevice", "help")
 
     def complete(self, text):
         head, _, last = text.rpartition(" ")
@@ -442,6 +535,17 @@ class Rig(QObject):
             return f"tempo tracking {'on' if self.auto else 'locked'}"
         if cmd in ("undo", "redo"):
             return self.undo(cmd == "redo")
+        if cmd in ("mix", "device"):
+            self.set_layer("eq" if cmd == "mix" else "dq")
+            return f"editing the {cmd} EQ" + (f": {self.device_label}" if cmd == "device" and self.device else "")
+        if cmd == "ab":
+            return f"{LAYERS[self.layer].lower()} EQ: {self.swap_slot()}"
+        if cmd == "flat":
+            self.flat()
+            return f"{LAYERS[self.layer].lower()} EQ is flat"
+        if cmd == "todevice":
+            self.to_device()
+            return f"mix EQ moved to {self.device_label or 'the device EQ'}"
         if cmd == "hints":
             want = args[0].lower() if args else "off" if self.hints else "on"
             if want not in ("on", "off"):

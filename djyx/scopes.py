@@ -7,7 +7,7 @@ from PySide6.QtGui import QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
 from . import theme as T
-from .core import DYN, RATE, svf_response
+from .core import DEV_DYN, DYN, RATE, svf_response
 from .widgets import mod_menu, painter
 
 FFT = 8192
@@ -75,7 +75,8 @@ class Wave(QWidget):
 
 
 class EqGraph(QWidget):
-    """Analyser and EQ editor. Wheel sets Q; Shift-drag sets the dynamic range."""
+    """Analyser and EQ editor. Wheel sets Q; Shift-drag sets the dynamic range.
+    Dragging with the middle button plays only what the band touches."""
     selected = Signal(int)
     LO, HI, SPAN = 20.0, 20000.0, 27.0
 
@@ -114,8 +115,8 @@ class EqGraph(QWidget):
         xs = np.linspace(0, self.width(), len(ys))
         return QPolygonF([QPointF(a, b) for a, b in zip(xs.tolist(), np.clip(ys, -10, self.height() + 10).tolist())])
 
-    def curve(self, i, dyn=0.0):
-        g = lambda k: self.rig.e.live_value(f"eq{i}.{k}")
+    def curve(self, i, dyn=0.0, layer=None):
+        g = lambda k: self.rig.e.live_value(f"{layer or self.rig.layer}{i}.{k}")
         return svf_response(int(g("type")), g("freq"), g("q"), g("gain") + dyn, self.freqs)
 
     def paintEvent(self, _):
@@ -167,29 +168,53 @@ class EqGraph(QWidget):
             p.setPen(QPen(T.MOD, 1.5))
             p.drawPolyline(self._path(self.y(0) - 20 * np.log10(np.abs(1 - a + a * r) + 1e-6) / self.SPAN * h / 2))
 
-        on = rig.get("eq.on") > 0.5
+        # The other layer stays visible as a thin grey line.
+        other = "dq" if rig.layer == "eq" else "eq"
+        dyn = DYN if rig.layer == "eq" else DEV_DYN
+        if rig.get(f"{other}.on") > 0.5:
+            back = np.ones(len(self.freqs), complex)
+            for i in range(1, 9):
+                if rig.get(f"{other}{i}.on") > 0.5 and rig.get(f"{other}{i}.ch") == 0:
+                    back = back * self.curve(i, layer=other)
+            p.setPen(QPen(T.DIM, 1))
+            p.drawPolyline(self._path(self.y(0) - 20 * np.log10(np.abs(back) + 1e-6) / self.SPAN * h / 2))
+
+        on = rig.get(f"{rig.layer}.on") > 0.5
         total = np.ones(len(self.freqs), complex)
         for i in range(1, 9):
-            if rig.get(f"eq{i}.on") < 0.5:
+            if rig.get(f"{self.rig.layer}{i}.on") < 0.5:
                 continue
-            r = self.curve(i, float(rig.e.meters[DYN + i - 1]))
-            if rig.get(f"eq{i}.ch") == 0:
+            r = self.curve(i, float(rig.e.meters[dyn + i - 1]))
+            if rig.get(f"{self.rig.layer}{i}.ch") == 0:
                 total = total * r
-            if i == self.sel or rig.get(f"eq{i}.ch") != 0:
+            if i == self.sel or rig.get(f"{self.rig.layer}{i}.ch") != 0:
                 ys = self.y(0) - 20 * np.log10(np.abs(r) + 1e-6) / self.SPAN * h / 2
-                p.setPen(QPen(T.alpha(T.HOT, 110), 1, Qt.PenStyle.DashLine if rig.get(f"eq{i}.ch") else Qt.PenStyle.SolidLine))
+                p.setPen(QPen(T.alpha(T.HOT, 110), 1, Qt.PenStyle.DashLine if rig.get(f"{self.rig.layer}{i}.ch") else Qt.PenStyle.SolidLine))
                 p.drawPolyline(self._path(ys))
         p.setPen(QPen(T.HOT if on else T.FAINT, 2))
         p.drawPolyline(self._path(self.y(0) - 20 * np.log10(np.abs(total) + 1e-6) / self.SPAN * h / 2))
 
+        heard = int(rig.get(f"{rig.layer}.listen"))
+        if heard:
+            f, q = rig.get(f"{rig.layer}{heard}.freq"), min(max(rig.get(f"{rig.layer}{heard}.q"), 1.2), 10)
+            half = math.asinh(0.5 / q) / math.log(2)
+            x0, x1 = self.x(f * 2 ** -half), self.x(f * 2 ** half)
+            p.fillRect(QRectF(0, 0, max(x0, 0), h), T.alpha(T.BG, 170))
+            p.fillRect(QRectF(x1, 0, max(w - x1, 0), h), T.alpha(T.BG, 170))
+        if self.drag or heard:
+            i = self.drag[0] if self.drag else heard
+            t = lambda k: rig.param(f"{rig.layer}{i}.{k}").text(rig.get(f"{rig.layer}{i}.{k}"))
+            p.setPen(T.TEXT)
+            p.setFont(T.font(14, True))
+            p.drawText(QRectF(0, 8, w - 12, 20), Qt.AlignmentFlag.AlignRight, f"{i}    {t('freq')} Hz    {t('gain')} dB    Q {t('q')}")
         for i in range(1, 9):
-            c, act = self._node(i), rig.get(f"eq{i}.on") > 0.5
-            rng = rig.get(f"eq{i}.range")
-            if act and abs(rng) > 0.05 and rig.get(f"eq{i}.type") < 3:
+            c, act = self._node(i), rig.get(f"{self.rig.layer}{i}.on") > 0.5
+            rng = rig.get(f"{self.rig.layer}{i}.range")
+            if act and abs(rng) > 0.05 and rig.get(f"{self.rig.layer}{i}.type") < 3:
                 p.setPen(QPen(T.MOD, 1))
-                p.drawLine(c, QPointF(c.x(), self.y(rig.get(f"eq{i}.gain") + rng)))
+                p.drawLine(c, QPointF(c.x(), self.y(rig.get(f"{self.rig.layer}{i}.gain") + rng)))
                 p.setBrush(T.MOD)
-                p.drawEllipse(QPointF(c.x(), self.y(rig.get(f"eq{i}.gain") + float(rig.e.meters[DYN + i - 1]))), 3, 3)
+                p.drawEllipse(QPointF(c.x(), self.y(rig.get(f"{self.rig.layer}{i}.gain") + float(rig.e.meters[dyn + i - 1]))), 3, 3)
             p.setPen(QPen(T.HOT if act else T.FAINT, 1.5))
             p.setBrush(T.HOT if act and i == self.sel else T.PANEL)
             p.drawEllipse(c, 9, 9)
@@ -201,8 +226,8 @@ class EqGraph(QWidget):
         p.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
     def _node(self, i):
-        g = self.rig.get(f"eq{i}.gain") if self.rig.get(f"eq{i}.type") < 3 else 0
-        return QPointF(self.x(self.rig.get(f"eq{i}.freq")), self.y(g))
+        g = self.rig.get(f"{self.rig.layer}{i}.gain") if self.rig.get(f"{self.rig.layer}{i}.type") < 3 else 0
+        return QPointF(self.x(self.rig.get(f"{self.rig.layer}{i}.freq")), self.y(g))
 
     def _hit(self, pos):
         d = [(abs(self._node(i).x() - pos.x()) + abs(self._node(i).y() - pos.y()), i) for i in range(1, 9)]
@@ -214,32 +239,35 @@ class EqGraph(QWidget):
 
     def mousePressEvent(self, e):
         i = self._hit(e.position())
-        if i and e.button() == Qt.MouseButton.LeftButton:
+        if i and e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
             self.select(i)
-            self.drag = (i, e.position(), self.rig.get(f"eq{i}.range"), self._node(i) - e.position())
+            if e.button() == Qt.MouseButton.MiddleButton:
+                self.rig.set(f"{self.rig.layer}.listen", i)
+            self.drag = (i, e.position(), self.rig.get(f"{self.rig.layer}{i}.range"), self._node(i) - e.position())
 
     def mouseMoveEvent(self, e):
         if not self.drag:
             return
         i, start, rng, off = self.drag
         if e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            self.rig.set(f"eq{i}.range", rng + (start.y() - e.position().y()) / self.height() * 2 * self.SPAN)
+            self.rig.set(f"{self.rig.layer}{i}.range", rng + (start.y() - e.position().y()) / self.height() * 2 * self.SPAN)
             return
         q = e.position() + off
-        self.rig.set(f"eq{i}.freq", self.LO * (self.HI / self.LO) ** (q.x() / self.width()))
-        if self.rig.get(f"eq{i}.type") < 3:
-            self.rig.set(f"eq{i}.gain", (0.5 - q.y() / self.height()) * 2 * self.SPAN)
+        self.rig.set(f"{self.rig.layer}{i}.freq", self.LO * (self.HI / self.LO) ** (q.x() / self.width()))
+        if self.rig.get(f"{self.rig.layer}{i}.type") < 3:
+            self.rig.set(f"{self.rig.layer}{i}.gain", (0.5 - q.y() / self.height()) * 2 * self.SPAN)
 
     def mouseReleaseEvent(self, _):
         self.drag = None
+        self.rig.set(f"{self.rig.layer}.listen", 0)
 
     def mouseDoubleClickEvent(self, e):
         i = self._hit(e.position())
         if i:
-            self.rig.set(f"eq{i}.on", self.rig.get(f"eq{i}.on") < 0.5)
+            self.rig.set(f"{self.rig.layer}{i}.on", self.rig.get(f"{self.rig.layer}{i}.on") < 0.5)
 
     def wheelEvent(self, e):
-        n = f"eq{self._hit(e.position()) or self.sel}.q"
+        n = f"{self.rig.layer}{self._hit(e.position()) or self.sel}.q"
         self.rig.set(n, self.rig.get(n) * (1.12 if e.angleDelta().y() > 0 else 1 / 1.12))
 
     def contextMenuEvent(self, e):
@@ -250,13 +278,13 @@ class EqGraph(QWidget):
         m = QMenu(self)
         m.setFont(T.font(11))
         for key in ("type", "ch"):
-            for k, s in enumerate(self.rig.param(f"eq{i}.{key}").labels):
-                a = m.addAction(s, lambda key=key, k=k: self.rig.set(f"eq{i}.{key}", k))
+            for k, s in enumerate(self.rig.param(f"{self.rig.layer}{i}.{key}").labels):
+                a = m.addAction(s, lambda key=key, k=k: self.rig.set(f"{self.rig.layer}{i}.{key}", k))
                 a.setCheckable(True)
-                a.setChecked(int(self.rig.get(f"eq{i}.{key}")) == k)
+                a.setChecked(int(self.rig.get(f"{self.rig.layer}{i}.{key}")) == k)
             m.addSeparator()
         for key in ("freq", "gain", "q"):
-            m.addAction(f"modulate {key}…", lambda key=key: mod_menu(self, self.rig, f"eq{i}.{key}", e.globalPos()))
+            m.addAction(f"modulate {key}…", lambda key=key: mod_menu(self, self.rig, f"{self.rig.layer}{i}.{key}", e.globalPos()))
         m.exec(e.globalPos())
 
 

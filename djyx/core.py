@@ -12,7 +12,7 @@ DIV_BEATS = [1 / 8, 1 / 6, 1 / 4, 1 / 3, 1 / 2, 3 / 4, 1, 1.5, 2, 4, 8, 16, 32]
 LIN, LOG, INT, BOOL = range(4)
 METERS = ["in_l", "in_r", "out_l", "out_r", "in_rms", "out_rms", "gr_comp", "gr_lim", "lufs_m", "lufs_s",
           "lufs_i", "tp", "corr", "load", "quantum", "running", "deck", "filter_side"]
-DYN, SRC, COUNT = 18, 26, 38
+DYN, SRC, DEV_DYN, COUNT = 18, 26, 38, 46
 
 
 class _Param(C.Structure):

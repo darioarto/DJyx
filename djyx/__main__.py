@@ -22,8 +22,12 @@ def main():
     app.setWindowIcon(QIcon(str(theme.ASSETS / "djyx.svg")))
     app.setStyleSheet(theme.STYLE)
     rig = Rig()
-    session = CONFIG / "session.json"
     problem = None
+    try:
+        rig.load_devices()
+    except (ValueError, AttributeError, OSError) as e:
+        problem = f"damaged device file ignored: {e}"
+    session = CONFIG / "session.json"
     if session.exists() and not args.fresh:
         try:
             rig.load(session)

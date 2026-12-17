@@ -9,7 +9,7 @@ A real-time DJ panel and signal processor for Spotify on Linux. It creates a vir
 ## Signal path
 
 ```
-Spotify → TRIM → [ ISO · PEQ · FILT · DECK · CRUSH · MOD · GATE · ECHO · VERB · COMP ] → WIDTH → OUT → LIMITER
+Spotify → TRIM → [ ISO · PEQ · FILT · DECK · CRUSH · MOD · GATE · ECHO · VERB · COMP ] → WIDTH → OUT → DEVICE EQ → LIMITER
                    └───────────── any order: drag the modules ─────────────┘
 ```
 
@@ -21,9 +21,10 @@ Spotify → TRIM → [ ISO · PEQ · FILT · DECK · CRUSH · MOD · GATE · ECH
 | DECK | Quantized roll, reverse and brake; releasing returns to the live position |
 | CRUSH · MOD · GATE | Bit depth and sample rate · flanger, phaser, chorus · 16-step gate |
 | ECHO · VERB | Tempo-synced tape echo with ducking and freeze · 8-line FDN reverb |
+| DEVICE EQ | A second 8-band EQ for the output in use, with its own preamp. Each output keeps its own, loaded automatically |
 | COMP · LIMITER | Bus compressor with sidechain filter · lookahead true-peak limiter |
 
-The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the step sequence and 4 macros, to any parameter outside the matrix itself. There are 8 scenes, with morph times set in beats.
+The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the step sequence and 4 macros, to any parameter outside the matrix itself. There are 8 scenes, which never change the device EQ, with morph times set in beats.
 
 ![Matrix](docs/matrix.png)
 
@@ -56,7 +57,9 @@ store 2 DROP
 scene 2 8
 ```
 
-Sessions and banks are stored in `~/.config/djyx`.
+On the EQ, `M` switches between the mix and the device equaliser, `C` compares two versions, and holding `B` or dragging a point with the middle button plays only that band.
+
+Sessions, banks and device equalisers are stored in `~/.config/djyx`.
 
 ## Limits
 

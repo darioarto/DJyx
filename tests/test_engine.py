@@ -63,6 +63,16 @@ for kind in range(7):
     worst = max(worst, np.abs(db(h[m]) - db(want[m])).max())
 check("drawn EQ curve matches the audio", worst < 0.1, f"{worst:.4f} dB")
 
+e = engine(iso__on=0, dq4__freq=900, dq4__q=1.4, dq4__gain=6, eq6__freq=4000, eq6__gain=-8, dq__gain=-5)
+h, f = response(e)
+want = svf_response(0, 900, 1.4, 6, f) * svf_response(0, 4000, 0.71, -8, f) * 10 ** (-5 / 20)
+err = np.abs(db(h[band]) - db(want[band])).max()
+check("mix and device EQ add up, with preamp", err < 0.1, f"{err:.4f} dB")
+e = engine(iso__on=0, dq5__freq=1000, dq5__q=4, dq__listen=5)
+h, f = response(e)
+at = lambda hz: db(h[np.argmin(abs(f - hz))])
+check("listening to a band isolates it", abs(at(1000)) < 0.2 and at(100) < -28 and at(10000) < -28, f"{at(100):.0f} / {at(1000):.1f} / {at(10000):.0f} dB")
+
 e = engine(iso__on=0, eq5__freq=1000, eq5__range=-12, eq5__thr=-40)
 y = e.process(stereo(tone(1000, 2)))
 cut = db(np.abs(y[-RATE // 2:]).max()) - db(0.5)

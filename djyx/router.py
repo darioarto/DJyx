@@ -7,12 +7,14 @@ from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 class Router(QObject):
     state = Signal(str)  # off, waiting, on
     sinks = Signal(list)
+    device = Signal(str, str)  # node name and description of the sink DJyx plays through
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.wanted = False
         self.moved = set()
         self.output = None
+        self.unpin = False
         self.last = None
         self.outs = []
         self.proc = None
@@ -44,6 +46,7 @@ class Router(QObject):
 
     def set_output(self, name):
         self.output = name
+        self.unpin = name is None  # WirePlumber remembers a pinned output, even between runs
         self.last = None
         self.scan()
 
@@ -53,7 +56,7 @@ class Router(QObject):
         self.proc = QProcess(self)
         self.proc.finished.connect(self._done)
         self.proc.errorOccurred.connect(self._failed)
-        self.proc.start("pw-dump", ["Node"])
+        self.proc.start("pw-dump", [])
 
     def _failed(self, err):
         if err == QProcess.ProcessError.FailedToStart:
@@ -63,7 +66,9 @@ class Router(QObject):
     def _done(self, *_):
         raw, self.proc = bytes(self.proc.readAllStandardOutput()), None
         try:
-            nodes = [(o["id"], (o.get("info") or {}).get("props") or {}) for o in json.loads(raw)]
+            dump = json.loads(raw)
+            nodes = [(o["id"], (o.get("info") or {}).get("props") or {}) for o in dump if o["type"].endswith(":Node")]
+            links = [o.get("info") or {} for o in dump if o["type"].endswith(":Link")]
         except (ValueError, KeyError, TypeError):
             return
         named = {p.get("node.name"): (i, p) for i, p in nodes}
@@ -79,9 +84,15 @@ class Router(QObject):
         if out and self.last != (out[0], self.output):
             if self.output and self.output in named:
                 self._target(out[0], named[self.output][1])
-            elif self.last:
+            elif self.unpin:
                 QProcess.startDetached("pw-metadata", ["-d", str(out[0]), "target.object"])
             self.last = (out[0], self.output)
+        if out:
+            fed = {k.get("input-node-id") for k in links if k.get("output-node-id") == out[0]}
+            for i, p in nodes:
+                if i in fed and p.get("media.class") == "Audio/Sink":
+                    self.device.emit(p["node.name"], p.get("node.description") or p["node.name"])
+                    break
         if self.wanted and sink:
             for i in streams - self.moved:
                 self._target(i, sink[1])

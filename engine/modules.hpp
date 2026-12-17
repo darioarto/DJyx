@@ -62,13 +62,17 @@ struct Isolator {
 
 struct ParametricEq {
     struct Band { Bypass by; Svf f[2], det; Follower env; float dyn = 0; } b[kBands];
-    Bypass by;
-    void process(float* L, float* R, int n, const Ctx& c) {
-        const bool all = c.on(c.p.eq_on);
+    bool heardNow(int want) const { return !ear.idle(want > 0); }
+    Svf solo[2];
+    Bypass ear;
+    int heard = 0;
+    void process(float* L, float* R, int n, const Ctx& c, int layer) {
+        const auto& eq = c.p.eq[layer];
+        const bool all = c.on(eq.on);
         const float att = pole(8), rel = pole(140);
         for (int k = 0; k < kBands; k++) {
             auto& s = b[k];
-            const auto& p = c.p.eq[k];
+            const auto& p = eq.b[k];
             const bool on = all && c.on(p.on);
             if (s.by.idle(on)) { s.dyn = 0; continue; }
             const auto type = Shape(int(c(p.type)));
@@ -99,6 +103,17 @@ struct ParametricEq {
                     if (ch != 3) R[i] = lerp(r, s.f[1].run(f, r), a);
                 }
             }
+        }
+        // Listen: only the region the chosen band works on.
+        const int want = int(c(eq.listen));
+        if (want) heard = want - 1;
+        if (!heardNow(want)) return;
+        SvfCoef f;
+        f.set(Shape::BandPass, c(eq.b[heard].freq), std::clamp(c(eq.b[heard].q), 1.2f, 10.f));
+        for (int i = 0; i < n; i++) {
+            const float a = ear.next(want > 0);
+            L[i] = lerp(L[i], solo[0].run(f, L[i]), a);
+            R[i] = lerp(R[i], solo[1].run(f, R[i]), a);
         }
     }
 };

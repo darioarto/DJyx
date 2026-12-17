@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLineEdit,
 from . import theme as T
 from . import hints
 from .core import RATE, SLOTS, SRC
-from .rig import CONFIG, PUNCH, SCENES
+from .rig import CONFIG, LAYERS, PUNCH, SCENES
 from .router import Player, Router
 from .scopes import EqGraph, Gonio, Levels, LoudnessLog, Wave
 from .widgets import Button, ChainStrip, Control, Knob, Logo, Panel, Pick, Steps, Toggle, text
@@ -16,7 +16,7 @@ K = Qt.Key
 HINTS = {
     Wave: ("Waveform", "The last seconds of the input. Orange is bass, blue is mids, white is highs. Lines mark the beats and numbers the bars."),
     EqGraph: ("EQ display", "Drag a point to set frequency and gain, use the wheel for Q and double-click to switch a band. "
-              "The filled area is the input and the line is the output."),
+              "The filled area is the input, the blue line the output and the grey line the other EQ."),
     Gonio: ("Goniometer", "Stereo image. A vertical line is mono and a wide cloud is stereo. CORR below zero means "
             "the sound will lose body when played in mono."),
     Levels: ("Levels", "Input on the left, output on the right: solid is average, pale is peak. The yellow bars show how much "
@@ -37,9 +37,11 @@ HELP = (
     ("LATCH", (("G H", "freeze echo / reverb"), ("R J", "reverb / gate"), ("K L", "modulation / crusher"))),
     ("CLOCK", (("T", "tap, 4 or more"), ("Enter", "set beat 1 of the bar"), ("← →", "phase ∓5 ms"), ("Z X", "deck division ÷ ×"))),
     ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Ctrl+Z", "undo"), ("Ctrl+Shift+Z", "redo"), ("Esc", "panic"))),
-    ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"),
+    ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"), ("middle drag", "on the EQ, hear only that band"),
                ("double-click", "default value"), ("right-click", "modulation and exact value"), ("rest 3 s", "explain the control"))),
     ("CONSOLE", ((":", "open"), ("Tab", "complete"), ("↑ ↓", "history"))),
+    ("EQUALISER", (("M", "mix EQ / device EQ"), ("C", "compare A / B"), ("B", "hold to hear the selected band"),
+                   ("flat", "command: reset this EQ"), ("todevice", "command: mix EQ to this output"))),
     ("VALUES", (("filt.pos -0.4", "set"), ("eq3.gain += 3", "relative"), ("echo.div 1/8D", "by name"), ("comp.thr ?", "query"))),
     ("COMMANDS", (("map lfo1 filt.pos 0.35", "add a route"), ("unmap filt.pos", "or unmap all"), ("chain deck filt echo", "reorder"),
                   ("store 2 DROP", "scene 2 8 = recall over 8 beats"), ("save club", "load club, banks"),
@@ -302,6 +304,7 @@ class Window(QWidget):
         if live:
             self.router, self.player = Router(self), Player(self)
             self.router.state.connect(self._routed)
+            self.router.device.connect(self._device)
             self.router.sinks.connect(lambda s: setattr(self, "outs", s))
             self.player.track.connect(self._track)
         self.balloon = hints.Balloon(self, self.describe)
@@ -393,7 +396,7 @@ class Window(QWidget):
 
     def _centre(self):
         rig = self.rig
-        p = Panel(rig, "PARAMETRIC EQ", "eq.on", "8 BANDS · ST / M / S / L / R · DYNAMIC")
+        p = self.eqpanel = Panel(rig, "MIX EQ", "eq.on")
         self.eq = EqGraph(rig)
         p.body.addWidget(self.eq, 1)
         h = QHBoxLayout()
@@ -408,19 +411,64 @@ class Window(QWidget):
         for k, w in self.band.items():
             if k == "freq":
                 h.addStretch(1)
+                for b in self._eq_buttons():
+                    h.addWidget(b)
+                h.addStretch(1)
+                self.preamp = Knob(rig, "dq.gain", "PREAMP", 38, T.TRACE)
+                h.addWidget(self.preamp)
             if not isinstance(w, Knob):
                 w.setMaximumWidth(110)
             h.addWidget(w)
         p.body.addLayout(h)
         self.eq.selected.connect(self._band)
-        self._band(4)
+        rig.eq_changed.connect(self._layer)
         self.eq.sel = 4
+        self._layer()
         return p
+
+    def _eq_buttons(self):
+        rig = self.rig
+        self.mix, self.dev, self.ab = Button("MIX"), Button("DEVICE"), Button("A", 34)
+        self.move_eq, flat = Button("TO DEVICE", 84), Button("FLAT")
+        self.mix.hint = "Mix EQ", "Your creative EQ. It sits in the chain and is stored in scenes. Key M switches layer."
+        self.dev.hint = "Device EQ", ("Correction for the headphones or speaker in use. DJyx keeps one for each output and loads it by itself "
+                                      "when you change. Key M switches layer.")
+        self.ab.hint = "Compare A/B", "Switches between two versions of this EQ. B starts as a copy of A: change it and compare. Key: C."
+        flat.hint = "Flat", "Resets every band of the EQ you are editing. Ctrl+Z brings it back."
+        self.move_eq.hint = "To device", "Moves the mix EQ to the current output, replacing its correction, and leaves the mix EQ flat."
+        for b, f in ((self.mix, lambda: rig.set_layer("eq")), (self.dev, lambda: rig.set_layer("dq")), (self.ab, rig.swap_slot),
+                     (flat, rig.flat), (self.move_eq, lambda: self.say(rig.run("todevice")))):
+            b.clicked.connect(f)
+        return self.mix, self.dev, self.ab, flat, self.move_eq
+
+    def _layer(self):
+        k, rig = self.rig.layer, self.rig
+        self.eqpanel.on = f"{k}.on"
+        self.eqpanel.title = "MIX EQ" if k == "eq" else "DEVICE EQ"
+        self.eqpanel.hint = f"output: {rig.device_label}"[:90] if rig.device else ""
+        self.eqpanel.update()
+        self.mix.set(k == "eq")
+        self.dev.set(k == "dq")
+        self.ab.set(rig.slots[k][0] == 1, "AB"[rig.slots[k][0]])
+        self.move_eq.setVisible(k == "eq")
+        self.preamp.setVisible(k == "dq")
+        self._band(self.eq.sel)
+
+    def _device(self, name, label):
+        if name != self.rig.device:
+            known = self.rig.set_device(name, label)
+            self.say(f"{'loaded' if known else 'new'} device EQ: {label}")
+
+    def _keep(self):
+        try:
+            self.rig.keep_device()
+        except OSError as err:
+            self.say(f"could not save the device EQ: {err}", True)
 
     def _band(self, i):
         self.bandname.setText(str(i))
         for k, w in self.band.items():
-            w.rebind(f"eq{i}.{k}")
+            w.rebind(f"{self.rig.layer}{i}.{k}")
 
     def _right(self):
         rig = self.rig
@@ -596,6 +644,8 @@ class Window(QWidget):
                 w.tick()
         self.balloon.poll()
         self.n += 1
+        if self.n % 400 == 0:
+            self._keep()
         if self.n % 40 == 0:
             rig.track_tempo()
         if self.n % 10 == 0:
@@ -624,7 +674,8 @@ class Window(QWidget):
             at = w.mapFrom(self, pos)
             if isinstance(w, EqGraph) and (i := w._hit(QPointF(at))):
                 return (f"Band {i}", "Drag to move it. Wheel changes Q, Shift+drag sets the dynamic range, double-click switches it "
-                        "and right-click changes its type.", hints.facts(self.rig, f"eq{i}.freq"))
+                        "and right-click changes its type. Drag with the middle button to hear only this band.",
+                        hints.facts(self.rig, f"{self.rig.layer}{i}.freq"))
             if isinstance(w, Control):
                 key = next((k.name.removeprefix("Key_") for k, n in {**HOLD, **LATCH}.items() if n == w.name), "")
                 return w.label, hints.entry(w.name), hints.facts(self.rig, w.name, key)
@@ -661,6 +712,14 @@ class Window(QWidget):
             return
         if e.text() == ":":
             self.console.setFocus()
+        elif k == K.Key_B:
+            name = f"{rig.layer}.listen"
+            self.held[k] = name
+            rig.set(name, self.eq.sel)
+        elif k == K.Key_M:
+            rig.set_layer("dq" if rig.layer == "eq" else "eq")
+        elif k == K.Key_C:
+            self.say(f"{LAYERS[rig.layer].lower()} EQ: {rig.swap_slot()}")
         elif k in HOLD:
             name = HOLD[k]
             if shift:
@@ -711,6 +770,7 @@ class Window(QWidget):
         self._release()
         for k in PUNCH + ("mst.dry",):
             self.rig.set(k, 0)
+        self._keep()
         try:
             self.rig.save(CONFIG / "session.json")
         except OSError as err:

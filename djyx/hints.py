@@ -27,7 +27,10 @@ PARAMS = {
     "iso.khigh": "Silences the highs at once.",
     "iso.f1": "Frequency where the lows end and the mids begin.",
     "iso.f2": "Frequency where the mids end and the highs begin.",
-    "eq.on": "Eight-band parametric equaliser, for precise tone shaping.",
+    "eq.on": "Eight-band equaliser for the mix. It is part of the chain and of every scene.",
+    "dq.on": "Eight-band equaliser for the current output. Each pair of headphones or speaker keeps its own.",
+    "dq.gain": "Level before the device EQ. Lower it by about as much as your highest boost, so the limiter does not have to work.",
+    "eq.listen": "Plays only the region of the chosen band, to find what you want to change.",
     "eq#.on": "Switches this band on or off.",
     "eq#.type": "Shape of the band: bell, low or high shelf, low-pass, high-pass, notch or band-pass.",
     "eq#.ch": "Where the band acts: stereo, only the centre (MID), only the sides (SIDE), or one channel.",
@@ -123,7 +126,11 @@ PANELS = {
 
 
 def entry(name):
-    return PARAMS.get(name) or PARAMS[re.sub(r"\d+", "#", name, count=1)]
+    for n in (name, re.sub("^dq", "eq", name)):  # both equalisers share their band texts
+        for key in (n, re.sub(r"\d+", "#", n, count=1)):
+            if key in PARAMS:
+                return PARAMS[key]
+    raise KeyError(name)
 
 
 class Balloon(QWidget):
