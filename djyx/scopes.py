@@ -78,6 +78,7 @@ class EqGraph(QWidget):
     """Analyser and EQ editor. Wheel sets Q; Shift-drag sets the dynamic range.
     Dragging with the middle button plays only what the band touches."""
     selected = Signal(int)
+    view = False
     LO, HI, SPAN = 20.0, 20000.0, 27.0
 
     def __init__(self, rig):
@@ -143,7 +144,9 @@ class EqGraph(QWidget):
         inp.addPolygon(self._path(level(self.spec[0])))
         inp.lineTo(w, h)
         inp.lineTo(0, h)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # a soft edge is invisible here and costs several ms
         p.fillPath(inp, T.alpha(T.TRACE, 34))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QPen(T.alpha(T.TRACE, 190), 1))
         p.drawPolyline(self._path(level(self.spec[1])))
 

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLineEdit,
 from . import theme as T
 from . import hints
 from .cover import Cover
+from .monitor import Monitor
 from .core import RATE, SLOTS, SRC
 from .rig import CONFIG, LAYERS, PUNCH, SCENES
 from .router import Player, Router
@@ -40,6 +41,7 @@ HELP = (
     ("SCENES", (("F1–F8", "recall"), ("Shift+F1–F8", "store"), ("Tab", "switch page"), ("Ctrl+Z", "undo"), ("Ctrl+Shift+Z", "redo"), ("Esc", "panic"))),
     ("MOUSE", (("drag", "value"), ("Shift+drag", "fine; on the EQ, dynamic range"), ("wheel", "steps; on the EQ, Q"), ("middle drag", "on the EQ, hear only that band"),
                ("double-click", "default value"), ("right-click", "modulation and exact value"), ("rest 3 s", "explain the control"))),
+    ("VIEW", (("I", "viewing mode: EQ, stereo field, measurements"), ("F11", "full screen"))),
     ("CONSOLE", ((":", "open"), ("Tab", "complete"), ("↑ ↓", "history"))),
     ("EQUALISER", (("M", "mix EQ / device EQ"), ("C", "compare A / B"), ("B", "hold to hear the selected band"),
                    ("flat", "command: reset this EQ"), ("todevice", "command: mix EQ to this output"))),
@@ -274,8 +276,13 @@ class Window(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.held, self.n, self.track = {}, 0, None
         self.msg_until = 0
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        self.modes = QStackedWidget()
+        outer.addWidget(self.modes)
+        desk = QWidget()
+        root = QVBoxLayout(desk)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(6)
         root.addLayout(self._top())
         self.wave = Wave(rig)
@@ -292,6 +299,12 @@ class Window(QWidget):
         self.pages.addWidget(self._matrix())
         root.addWidget(self.pages)
         root.addLayout(self._bottom())
+        self.modes.addWidget(desk)
+        self.monitor = Monitor(rig, live)
+        self.monitor.back.clicked.connect(self.toggle_view)
+        self.monitor.full.clicked.connect(self._fullscreen)
+        self.monitor.output = rig.device_label if rig.device else ""
+        self.modes.addWidget(self.monitor)
 
         self.help = text(help_html(), 13)
         self.help.setParent(self)
@@ -365,6 +378,10 @@ class Window(QWidget):
         self.stat.hint = "Engine", "DSP is the share of available time the audio engine uses. LAT is the delay the panel adds."
         self.out.hint = "Output", "Chooses the speakers or headphones that play the result."
         self.route.hint = "Capture Spotify", "Sends Spotify's sound through the panel. Other apps are not affected. Press again to release it."
+        self.view = Button("VIEW  I", 70)
+        self.view.hint = "Viewing mode", "A separate screen to watch the EQ, the stereo field and every measurement of the song. Key: I."
+        self.view.clicked.connect(self.toggle_view)
+        h.addWidget(self.view)
         h.addWidget(self.out)
         h.addWidget(self.route)
         return h
@@ -460,6 +477,7 @@ class Window(QWidget):
         self._band(self.eq.sel)
 
     def _device(self, name, label):
+        self.monitor.output = label
         if name != self.rig.device:
             known = self.rig.set_device(name, label)
             self.say(f"{'loaded' if known else 'new'} device EQ: {label}")
@@ -623,9 +641,11 @@ class Window(QWidget):
             self.router.set_wanted(not self.router.wanted)
 
     def _routed(self, s):
+        self.monitor.captured = s
         self.route.set(s != "off", {"off": "CAPTURE SPOTIFY", "waiting": "WAITING…", "on": "SPOTIFY IN DJyx"}[s])
 
-    def _track(self, status, artist, title, cover=""):
+    def _track(self, status, artist, title, cover="", album="", length=""):
+        self.monitor.track(status, artist, title, cover, album, length)
         new = (artist, title)
         self.title.setText(f"{artist} — {title}" if title else "no Spotify signal")
         self.cover.load(cover)
@@ -642,9 +662,22 @@ class Window(QWidget):
         self.pages.setCurrentIndex(1 - self.pages.currentIndex())
         self.page.set(text="MATRIX  Tab" if self.pages.currentIndex() == 0 else "FX  Tab")
 
+    def toggle_view(self):
+        self._release()
+        self.help.hide()
+        self.modes.setCurrentIndex(1 - self.modes.currentIndex())
+        self.setFocus()
+
+    def viewing(self):
+        return self.modes.currentIndex() == 1
+
+    def _fullscreen(self):
+        self.setWindowState(self.windowState() ^ Qt.WindowState.WindowFullScreen)
+
     def tick(self):
         rig = self.rig
         rig.tick()
+        self.monitor.follow()
         for w in self.ticking:
             if w.isVisible():
                 w.tick()
@@ -667,7 +700,8 @@ class Window(QWidget):
     def event(self, e):
         # Tab reaches us here, before Qt uses it to move the focus.
         if e.type() == QEvent.Type.KeyPress and e.key() == K.Key_Tab:
-            self._flip()
+            if not self.viewing():
+                self._flip()
             return True
         if e.type() == QEvent.Type.WindowDeactivate:
             self._release()
@@ -678,7 +712,7 @@ class Window(QWidget):
         w = self.childAt(pos)
         while w and w is not self:
             at = w.mapFrom(self, pos)
-            if isinstance(w, EqGraph) and (i := w._hit(QPointF(at))):
+            if isinstance(w, EqGraph) and not w.view and (i := w._hit(QPointF(at))):
                 return (f"Band {i}", "Drag to move it. Wheel changes Q, Shift+drag sets the dynamic range, double-click switches it "
                         "and right-click changes its type. Drag with the middle button to hear only this band.",
                         hints.facts(self.rig, f"{self.rig.layer}{i}.freq"))
@@ -712,6 +746,19 @@ class Window(QWidget):
             return
         k, rig = e.key(), self.rig
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        if k == K.Key_F11:
+            self._fullscreen()
+            return
+        if k == K.Key_I and not ctrl:
+            self.toggle_view()
+            return
+        if self.viewing():
+            # The viewing mode only looks: playback is the one thing it controls.
+            if k == K.Key_Escape:
+                self.toggle_view()
+            elif k == K.Key_Space and self.player:
+                self.player.send("play-pause")
+            return
         if ctrl:
             if k in (K.Key_Z, K.Key_Y):
                 self.say(rig.undo(redo=shift or k == K.Key_Y))

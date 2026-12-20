@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from djyx import hints  # noqa: E402
 from djyx.cover import cover_url  # noqa: E402
+from djyx.monitor import Song, camelot  # noqa: E402
 from djyx.core import SLOTS  # noqa: E402
 from djyx.rig import CONFIG, Rig  # noqa: E402
 from djyx.window import Window  # noqa: E402
@@ -310,6 +311,51 @@ rig.run("save club")
 other.load(CONFIG / "banks" / "club.json")
 check("hints setting is remembered, banks ignore it", kept is False and rig.hints and other.hints is False
       and bool(error("hints maybe")))
+
+check("camelot wheel", [camelot(9, True), camelot(0, False), camelot(7, False), camelot(4, True), camelot(5, False)] == ["8A", "8B", "9B", "9A", "7B"])
+
+
+class FakeEngine:
+    def __init__(self, freqs):
+        t = np.arange(Song.KEY_FFT) / 48000
+        x = sum(np.sin(2 * np.pi * f * t) for f in freqs) * 0.1
+        self.x = np.stack([x, x], 1).astype(np.float32)
+
+    def meter(self, k):
+        return {"running": 1, "lufs_s": -12, "lufs_m": -11, "tp": -1.5}.get(k, -100)
+
+    def history(self, _, n):
+        return self.x[-n:]
+
+
+found = []
+for chord in ((220, 261.63, 329.63, 110), (196, 246.94, 293.66, 98)):  # A minor, G major
+    song, fe = Song(), FakeEngine(chord)
+    for _ in range(20 * 16):
+        song.follow(fe)
+    found.append(camelot(song.key[1], song.key[2]) if song.key else None)
+song.short = list(np.r_[np.full(100, -20.0), np.full(100, -10.0), np.full(50, -60.0)])
+check("key, loudness range and peaks of the song", found == ["8A", "9B"] and abs(song.lra() - 10) < 0.01 and song.tp == -1.5, (found, song.lra()))
+
+before = rig.get("iso.klow"), rig.get("eq3.gain"), win.pages.currentIndex()
+QTest.keyClick(win, K.Key_I)
+viewing = win.viewing()
+QTest.keyPress(win, K.Key_Q)
+held = rig.get("iso.klow")
+QTest.keyRelease(win, K.Key_Q)
+QTest.keyClick(win, K.Key_Tab)
+g = win.monitor.eq
+g.resize(800, 400)
+p = g._node(3).toPoint()
+QTest.mousePress(g, Qt.MouseButton.LeftButton, pos=p)
+QTest.mouseMove(g, p + QPoint(40, -50))
+QTest.mouseRelease(g, Qt.MouseButton.LeftButton, pos=p + QPoint(40, -50))
+after = held, rig.get("eq3.gain"), win.pages.currentIndex()
+QTest.keyClick(win, K.Key_Escape)
+check("the viewing mode only looks", viewing and after == before and not win.viewing(), (before, after))
+
+win._track("Playing", "Artist", "Song", "", "Album", "225000000")
+check("viewing mode gets album and length", win.monitor.album == "Album" and win.monitor.length == 225 and win.monitor.title == "Song")
 
 QTest.keyPress(win, K.Key_S)
 win.close()

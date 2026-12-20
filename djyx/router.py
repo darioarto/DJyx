@@ -105,17 +105,17 @@ class Router(QObject):
 
 
 class Player(QObject):
-    track = Signal(str, str, str, str)  # status, artist, title, cover address
+    track = Signal(str, str, str, str, str, str)  # status, artist, title, cover address, album, length in µs
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.p = QProcess(self)
         self.p.readyReadStandardOutput.connect(self._read)
-        self.p.start("playerctl", ["-p", "spotify", "-F", "metadata", "--format", "{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}"])
+        self.p.start("playerctl", ["-p", "spotify", "-F", "metadata", "--format", "{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{album}}\t{{mpris:length}}"])
 
     def _read(self):
         for line in bytes(self.p.readAllStandardOutput()).decode(errors="replace").splitlines():
-            f = (line.split("\t") + ["", "", "", ""])[:4]
+            f = (line.split("\t") + [""] * 6)[:6]
             self.track.emit(*f)
 
     def send(self, cmd):
