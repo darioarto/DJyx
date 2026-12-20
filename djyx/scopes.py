@@ -1,5 +1,6 @@
 """Displays fed by the engine history: waveform, EQ analyser, goniometer and level meters."""
 import math
+import time
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -8,7 +9,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from . import theme as T
 from .core import DEV_DYN, DYN, RATE, svf_response
-from .widgets import mod_menu, painter
+from .widgets import elapsed, mod_menu, painter
 
 FFT = 8192
 
@@ -91,6 +92,8 @@ class EqGraph(QWidget):
         self.bins = np.fft.rfftfreq(FFT, 1 / RATE)
         self.edges = np.searchsorted(self.bins, self.freqs)
         self.spec = [np.full(420, -100.0), np.full(420, -100.0)]
+        self.target = [np.full(420, -100.0), np.full(420, -100.0)]
+        self.seen, self.dt = -1, 0.025
         self.tilt = 3 * np.log2(self.freqs / 1000)  # pink material reads flat
 
     def x(self, f):
@@ -101,15 +104,21 @@ class EqGraph(QWidget):
 
     def tick(self):
         e = self.rig.e
+        self.dt = elapsed(self)
+        if e.frame != self.seen:  # new sound: the screen may refresh faster than it arrives
+            self.seen = e.frame
+            for k in (0, 1):
+                x = e.history(k, FFT).mean(axis=1) * self.win
+                m = np.abs(np.fft.rfft(x)) / (FFT / 4)
+                v = np.interp(self.freqs, self.bins, m)
+                top = np.maximum.reduceat(m, np.minimum(self.edges, len(m) - 1))
+                wide = np.r_[np.diff(self.edges) > 1, True]
+                self.target[k] = 20 * np.log10(np.where(wide, np.maximum(v, top), v) + 1e-7) + self.tilt
+        f = self.dt / 0.025  # rates below were tuned at 40 refreshes a second
+        up, down = 1 - 0.4 ** f, 1 - 0.87 ** f
         for k in (0, 1):
-            x = e.history(k, FFT).mean(axis=1) * self.win
-            m = np.abs(np.fft.rfft(x)) / (FFT / 4)
-            v = np.interp(self.freqs, self.bins, m)
-            top = np.maximum.reduceat(m, np.minimum(self.edges, len(m) - 1))
-            wide = np.r_[np.diff(self.edges) > 1, True]
-            db = 20 * np.log10(np.where(wide, np.maximum(v, top), v) + 1e-7) + self.tilt
-            s = self.spec[k]
-            self.spec[k] = np.where(db > s, s + 0.6 * (db - s), s + 0.13 * (db - s))
+            s, t = self.spec[k], self.target[k]
+            self.spec[k] = np.where(t > s, s + up * (t - s), s + down * (t - s))
         self.update()
 
     def _path(self, ys):
@@ -339,9 +348,8 @@ class Levels(QWidget):
         for i, k in enumerate(("in_l", "in_r", "out_l", "out_r")):
             v = self.rig.e.meter(k)
             h = self.hold[i]
-            if v > h[0] or h[1] > 45:
-                h[:] = [v, 0]
-            h[1] += 1
+            if v > h[0] or time.monotonic() - h[1] > 1.1:
+                h[:] = [v, time.monotonic()]
         self.update()
 
     def paintEvent(self, _):
@@ -380,12 +388,13 @@ class Levels(QWidget):
 class LoudnessLog(QWidget):
     def __init__(self, rig):
         super().__init__()
-        self.rig, self.log, self.n = rig, np.full(300, -100.0), 0
+        self.rig, self.log, self.due = rig, np.full(300, -100.0), 0.0
         self.setFixedHeight(98)
 
     def tick(self):
-        self.n += 1
-        if self.n % 8 == 0:
+        now = time.monotonic()
+        if now >= self.due:
+            self.due = max(self.due + 0.2, now - 0.2)
             self.log = np.r_[self.log[1:], self.rig.e.meter("lufs_s")]
             self.update()
 

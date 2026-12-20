@@ -30,7 +30,7 @@ The matrix has 16 routes: 4 LFOs, an envelope follower (full band and lows), the
 
 ## Viewing mode
 
-`I` or **VIEW** opens a separate, read-only screen for listening: nothing on it changes the sound. It shows the EQ with the mix and device curves and their sum, a large stereo field with phosphor trails, levels, and the song with its cover, album and progress. Around them are a spectrogram, a one-third-octave analyser, loudness, gain reduction and stereo histories, plus tempo, key (with its Camelot code), integrated loudness, loudness range, peak to loudness ratio, maximum true peak, distance from Spotify's −14 LUFS, width and brightness. `F11` fills the screen; `I` or `Esc` returns to the desk.
+`I` or **VIEW** opens a separate, read-only screen for listening: nothing on it changes the sound. It shows the EQ with the mix and device curves and their sum, a large stereo field with phosphor trails, levels, and the song with its cover, album and progress. Around them are a spectrogram, a one-third-octave analyser, loudness, gain reduction and stereo histories, plus tempo, key (with its Camelot code), integrated loudness, loudness range, peak to loudness ratio, maximum true peak, distance from Spotify's −14 LUFS, width and brightness. `F11` fills the screen; `I` or `Esc` returns to the desk. It refreshes as often as the screen allows, up to 120 times a second; `--fps` changes that limit.
 
 ![Viewing mode](docs/view.png)
 

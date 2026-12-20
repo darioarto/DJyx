@@ -14,6 +14,7 @@ from .window import Window
 def main():
     ap = argparse.ArgumentParser(prog="djyx", description="DJ panel for Spotify on PipeWire")
     ap.add_argument("--quantum", type=int, default=512, help="block size in samples at 48 kHz (64–2048)")
+    ap.add_argument("--fps", type=int, default=120, help="most frames per second in the viewing mode (30–240)")
     ap.add_argument("--fresh", action="store_true", help="ignore the saved session")
     args, rest = ap.parse_known_args()
     app = QApplication(sys.argv[:1] + rest)
@@ -36,7 +37,7 @@ def main():
             problem = f"damaged session ignored: {e}"
     if not rig.e.start(min(max(args.quantum, 64), 2048)):
         sys.exit("djyx: could not connect to PipeWire")
-    win = Window(rig)
+    win = Window(rig, fps=min(max(args.fps, 30), 240))
     win.resize(1840, 1000)
     win.show()
     if problem:

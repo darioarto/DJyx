@@ -269,9 +269,10 @@ class Console(QLineEdit):
 
 
 class Window(QWidget):
-    def __init__(self, rig, live=True):
+    def __init__(self, rig, live=True, fps=120):
         super().__init__()
         self.rig = rig
+        self.fps = fps  # most the viewing mode draws; it also stays under the screen's refresh rate
         self.setWindowTitle("DJyx")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.held, self.n, self.track = {}, 0, None
@@ -324,6 +325,8 @@ class Window(QWidget):
         self.balloon = hints.Balloon(self, self.describe)
         self.ticking = [w for w in self.findChildren(QWidget) if hasattr(w, "tick") and callable(w.tick)]
         self.timer = QTimer(self, interval=25)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.due = {}
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.setFocus()
@@ -674,7 +677,24 @@ class Window(QWidget):
     def _fullscreen(self):
         self.setWindowState(self.windowState() ^ Qt.WindowState.WindowFullScreen)
 
+    def every(self, name, seconds):
+        now = time.monotonic()
+        if now < self.due.get(name, 0):
+            return False
+        self.due[name] = now + seconds
+        return True
+
+    def _pace(self, cost):
+        """The desk refreshes 40 times a second; the viewing mode as often as the screen can show, up to self.fps."""
+        if not self.viewing():
+            self.timer.setInterval(25)
+            return
+        screen = self.screen()
+        hz = min(max(screen.refreshRate() if screen else 60, 30), self.fps)
+        self.timer.setInterval(max(1, round(1000 / hz - cost * 1000)))  # what the frame took comes off the wait
+
     def tick(self):
+        start = time.perf_counter()
         rig = self.rig
         rig.tick()
         self.monitor.follow()
@@ -682,12 +702,13 @@ class Window(QWidget):
             if w.isVisible():
                 w.tick()
         self.balloon.poll()
-        self.n += 1
-        if self.n % 400 == 0:
+        if self.every("keep", 10) and self.n:
             self._keep()
-        if self.n % 40 == 0:
+        self.n += 1
+        if self.every("tempo", 1):
             rig.track_tempo()
-        if self.n % 10 == 0:
+        self._pace(time.perf_counter() - start)
+        if self.every("status", 0.25):
             e = rig.e
             self.bpm.setText(f"{e.bpm:.2f}")
             self.auto.set(rig.auto)

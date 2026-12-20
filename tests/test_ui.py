@@ -331,8 +331,8 @@ class FakeEngine:
 found = []
 for chord in ((220, 261.63, 329.63, 110), (196, 246.94, 293.66, 98)):  # A minor, G major
     song, fe = Song(), FakeEngine(chord)
-    for _ in range(20 * 16):
-        song.follow(fe)
+    for i in range(20 * 16):
+        song.follow(fe, now=i * 0.025)
     found.append(camelot(song.key[1], song.key[2]) if song.key else None)
 song.short = list(np.r_[np.full(100, -20.0), np.full(100, -10.0), np.full(50, -60.0)])
 check("key, loudness range and peaks of the song", found == ["8A", "9B"] and abs(song.lra() - 10) < 0.01 and song.tp == -1.5, (found, song.lra()))
@@ -351,7 +351,10 @@ QTest.mousePress(g, Qt.MouseButton.LeftButton, pos=p)
 QTest.mouseMove(g, p + QPoint(40, -50))
 QTest.mouseRelease(g, Qt.MouseButton.LeftButton, pos=p + QPoint(40, -50))
 after = held, rig.get("eq3.gain"), win.pages.currentIndex()
+m = win.monitor
+song_box = [win.describe(w.mapTo(win, w.rect().center())) for w in (m.now, m.cover)]
 QTest.keyClick(win, K.Key_Escape)
+check("no balloon over the song", song_box == [None, None], song_box)
 check("the viewing mode only looks", viewing and after == before and not win.viewing(), (before, after))
 
 win._track("Playing", "Artist", "Song", "", "Album", "225000000")

@@ -1,8 +1,13 @@
 """Painted controls. Values are drawn twice: the base setting and where modulation has moved it."""
+import ctypes
 import math
+import time
+
+import numpy as np
+import shiboken6
 
 from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QDrag, QPainter, QPen
+from PySide6.QtGui import QDrag, QPainter, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
 
@@ -10,6 +15,41 @@ from . import theme as T
 from .core import DIV_BEATS, INT, SLOTS
 
 SLOT_PARAM = ["iso.on", "eq.on", "filt.on", "deck.on", "crush.on", "mod.on", "gate.on", "echo.on", "verb.on", "comp.on"]
+
+
+def elapsed(obj):
+    """Seconds since this object last asked, at most 0.2: animations follow the clock, not the refresh rate."""
+    now = time.monotonic()
+    dt = min(max(now - getattr(obj, "_clock", now - 0.025), 0.0), 0.2)
+    obj._clock = now
+    return dt
+
+
+class Line:
+    """A polygon whose points numpy writes in place. Building one from Python points costs about 0.2 ms per
+    curve, which adds up at high frame rates; this costs microseconds."""
+
+    def __init__(self, n):
+        self.poly = QPolygonF([QPointF()] * n)
+        self.addr, self.xy = None, None
+
+    def set(self, xs, ys):
+        addr = shiboken6.getCppPointer(self.poly.data())[0]  # data() also unshares it, so writing is safe
+        if addr != self.addr:
+            n = self.poly.size()
+            self.addr, self.xy = addr, np.ctypeslib.as_array((ctypes.c_double * (2 * n)).from_address(addr)).reshape(n, 2)
+        self.xy[:, 0], self.xy[:, 1] = xs, ys
+        return self.poly
+
+
+class Lines(dict):
+    """One reusable Line per name and length."""
+
+    def __call__(self, name, xs, ys):
+        key = name, len(xs)
+        if key not in self:
+            self[key] = Line(len(xs))
+        return self[key].set(xs, ys)
 
 
 def painter(w):
